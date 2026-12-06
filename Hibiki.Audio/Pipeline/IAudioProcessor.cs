@@ -1,4 +1,4 @@
-namespace Hibiki.Audio;
+namespace Hibiki.Audio.Pipeline;
 
 /// <summary>
 /// A stateful processor. Registering it hands it to the engine, which disposes it after it has been removed and the

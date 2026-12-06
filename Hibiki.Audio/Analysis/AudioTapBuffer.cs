@@ -1,4 +1,6 @@
-namespace Hibiki.Audio;
+using Hibiki.Audio.Pipeline;
+
+namespace Hibiki.Audio.Analysis;
 
 /// <summary>
 /// Carries blocks from the audio thread to one analysis thread without locks or allocations. Register

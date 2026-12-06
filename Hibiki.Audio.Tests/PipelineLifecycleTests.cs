@@ -1,3 +1,5 @@
+using Hibiki.Audio.Pipeline;
+
 namespace Hibiki.Audio.Tests;
 
 public class PipelineLifecycleTests

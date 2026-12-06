@@ -1,4 +1,4 @@
-namespace Hibiki.Audio;
+namespace Hibiki.Audio.Pipeline;
 
 /// <summary>Where in the signal flow a callback runs. Lower stages run first.</summary>
 public enum AudioPipelineStage
@@ -58,7 +58,7 @@ public delegate void AudioProcessingCallback(
 
 /// <summary>
 /// Reads a block. Runs on the audio thread: it must not block or allocate, and the span is only valid during the call.
-/// Hand expensive analysis to another thread, for example through <see cref="AudioTapBuffer"/>.
+/// Hand expensive analysis to another thread, for example through <see cref="Analysis.AudioTapBuffer"/>.
 /// </summary>
 public delegate void AudioTapCallback(
     ReadOnlySpan<float> samples,

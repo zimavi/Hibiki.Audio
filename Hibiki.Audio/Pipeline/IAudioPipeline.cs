@@ -1,4 +1,4 @@
-namespace Hibiki.Audio;
+namespace Hibiki.Audio.Pipeline;
 
 /// <summary>
 /// The DSP chain. Entries run by stage, then priority, then registration order. Registering and removing may be done

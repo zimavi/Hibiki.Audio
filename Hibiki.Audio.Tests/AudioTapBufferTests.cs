@@ -1,3 +1,5 @@
+using Hibiki.Audio.Analysis;
+
 namespace Hibiki.Audio.Tests;
 
 public class AudioTapBufferTests

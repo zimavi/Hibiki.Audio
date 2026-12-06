@@ -1,4 +1,4 @@
-namespace Hibiki.Audio;
+namespace Hibiki.Audio.Pipeline;
 
 /// <summary>
 /// <see cref="Process"/> and <see cref="Reset"/> belong to one rendering thread and take no lock. Everything else is

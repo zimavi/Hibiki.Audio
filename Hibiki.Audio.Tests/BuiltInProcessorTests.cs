@@ -1,3 +1,6 @@
+using Hibiki.Audio.Pipeline;
+using Hibiki.Audio.Processors;
+
 namespace Hibiki.Audio.Tests;
 
 public class BuiltInProcessorTests

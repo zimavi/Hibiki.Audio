@@ -1,4 +1,6 @@
-namespace Hibiki.Audio;
+using Hibiki.Audio.Pipeline;
+
+namespace Hibiki.Audio.Processors;
 
 /// <summary>Multiplies the samples. A change is spread over the next block so that it does not click.</summary>
 public sealed class GainProcessor : IAudioProcessor

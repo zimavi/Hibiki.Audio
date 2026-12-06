@@ -1,3 +1,7 @@
+using Hibiki.Audio.Analysis;
+using Hibiki.Audio.Pipeline;
+using Hibiki.Audio.Processors;
+
 namespace Hibiki.Audio.Tests;
 
 public class AllocationTests

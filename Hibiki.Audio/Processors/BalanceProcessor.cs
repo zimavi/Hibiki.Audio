@@ -1,4 +1,6 @@
-namespace Hibiki.Audio;
+using Hibiki.Audio.Pipeline;
+
+namespace Hibiki.Audio.Processors;
 
 /// <summary>
 /// Stereo balance: moving to one side turns the other channel down linearly, and the centre leaves the audio
