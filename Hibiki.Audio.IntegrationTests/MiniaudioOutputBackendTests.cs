@@ -85,6 +85,19 @@ public class MiniaudioOutputBackendTests
     }
 
     [Fact]
+    public void The_number_of_periods_is_configurable_and_checked()
+    {
+        using var backend = MiniaudioOutputBackend.CreateNull();
+        Assert.Equal(6, MiniaudioOutputBackend.DefaultPeriods);
+        Assert.Throws<ArgumentOutOfRangeException>(() => backend.Periods = 1);
+
+        backend.Periods = 4;
+        using var device = backend.Open(null, Stereo, 512, new SineRenderer(2));
+
+        Assert.Equal(4, device.Periods);
+    }
+
+    [Fact]
     public void A_device_plays_in_real_time_in_whole_callbacks_and_reports_what_it_got()
     {
         using var backend = MiniaudioOutputBackend.CreateNull();
@@ -95,7 +108,7 @@ public class MiniaudioOutputBackendTests
         Assert.Equal("Null", device.AudioSystem);
         Assert.NotEmpty(device.Name);
         Assert.True(device.DeviceFormat.SampleRate > 0 && device.DeviceFormat.Channels > 0);
-        Assert.Equal(3, device.Periods);
+        Assert.Equal(MiniaudioOutputBackend.DefaultPeriods, device.Periods);
         Assert.True(device.PeriodFrames > 0);
         Assert.True(device.LatencyFrames > 0);
         Assert.Equal(0, renderer.Calls); // opened stopped

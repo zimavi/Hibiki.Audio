@@ -17,8 +17,9 @@ for no dropouts, 1 for dropouts, 2 when it could not run.
 
 ## What counts as a dropout
 
-- **Late callback:** the device called after more than its whole buffer had passed since the previous call (3 periods
-  of 512 frames, 32 ms; the device may report other sizes). The device has then run out of audio. Measured in the
+- **Late callback:** the device called after more than its whole buffer had passed since the previous call (the
+  backend's default, 6 periods of 512 frames, 64 ms; `--periods` changes it and the device may report other sizes. The
+  runs below were made at 3 and 4 periods, before the default became 6). The device has then run out of audio. Measured in the
   native callback, so time spent suspended by the GC counts.
 - **Ring underrun:** the renderer found its ring empty while playing.
 

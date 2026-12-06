@@ -20,7 +20,7 @@ const string usage = """
       --churn-mb <n>        allocation rate of each load thread in MB/s (default 100)
       --mutations <n>       old objects each load thread replaces per second; each write makes young collections
                             look through the old heap, so this is what lengthens pauses (default 20000)
-      --periods <n>         periods of 512 frames in the device buffer (default 3, so 32 ms at 48 kHz)
+      --periods <n>         periods of 512 frames in the device buffer (default: the backend's, 6, so 64 ms at 48 kHz)
       --summary-file <path> append one JSON line per measured or forced run (for scripts)
       --label <text>        a name for the run, copied into the summary line
       --no-large            leave out the load's large (over 85 KB, large object heap) arrays
@@ -42,7 +42,7 @@ var loadThreads = 2;
 var churn = 100;
 var mutations = 20_000;
 var largeObjects = true;
-var periods = 3;
+var periods = MiniaudioOutputBackend.DefaultPeriods;
 string? summaryFile = null;
 var label = "";
 GCLatencyMode? latencyMode = null;

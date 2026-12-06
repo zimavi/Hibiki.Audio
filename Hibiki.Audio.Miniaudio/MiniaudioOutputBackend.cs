@@ -15,10 +15,28 @@ public sealed unsafe class MiniaudioOutputBackend : IAudioOutputBackend
     private MiniaudioOutputBackend(ContextHandle context) => _context = context;
 
     /// <summary>
-    /// Periods in the device buffer of devices opened from now on. Three is miniaudio's own default. Internal while the
-    /// dropout test finds out how much buffering is needed; the buffer is periods x the period size given to Open.
+    /// Periods in the device buffer, 6 unless set: with the engine's 512-frame periods at 48 kHz that is 64 ms. The
+    /// managed audio code runs inside the device's callback, so a garbage collection that pauses it longer than the
+    /// buffer holds is heard as a dropout; see the README. A provisional default, to be revisited once Hibiki runs
+    /// under a real application's load.
     /// </summary>
-    internal int Periods { get; set; } = 3;
+    public const int DefaultPeriods = 6;
+
+    private int _periods = DefaultPeriods;
+
+    /// <summary>
+    /// Periods in the device buffer of devices opened from now on; the buffer is this many times the period size given
+    /// to <see cref="Open"/>. More periods survive longer pauses and add delay.
+    /// </summary>
+    public int Periods
+    {
+        get => _periods;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 2);
+            _periods = value;
+        }
+    }
 
     /// <summary>Opens the platform's audio system.</summary>
     /// <exception cref="AudioBackendException">The native library is missing or does not match, or no audio system works.</exception>
