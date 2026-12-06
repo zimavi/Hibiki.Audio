@@ -1,8 +1,9 @@
 using Hibiki.Audio.Backends;
+using Hibiki.Audio.Buffering;
 
 namespace Hibiki.Audio.Tests;
 
-public sealed class AudioEngineTests : IAsyncLifetime
+public abstract class AudioEngineTests(bool native) : IAsyncLifetime
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
@@ -13,7 +14,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        _engine = new AudioEngineBuilder().UseOutput(_backend).Build();
+        _engine = new AudioEngineBuilder().UseOutput(_backend).WithStorage(native ? SampleStorage.Native : SampleStorage.Managed).Build();
         _engine.StateChanged += (_, e) => Record($"{e.Previous}>{e.Current}");
         _engine.Ended += (_, _) => Record("Ended");
         _engine.Error += (_, e) =>
@@ -425,6 +426,32 @@ public sealed class AudioEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Disposing_while_playing_stops_the_device_and_decoder_before_the_ring_goes()
+    {
+        // With native storage a ring freed under a running callback or decoder thread would crash the process.
+        for (var i = 0; i < 40; i++)
+        {
+            var backend = new VirtualOutputBackend();
+            var engine = new AudioEngineBuilder().UseOutput(backend).WithStorage(native ? SampleStorage.Native : SampleStorage.Managed).Build();
+            await engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+            await engine.PlayAsync(TestContext.Current.CancellationToken);
+            await Task.Delay(i % 7, TestContext.Current.CancellationToken);
+
+            var seek = engine.SeekAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+            await engine.DisposeAsync();
+            try
+            {
+                await seek;
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            Assert.True(backend.Device!.Disposed);
+        }
+    }
+
+    [Fact]
     public async Task An_event_handler_may_call_the_engine_and_one_that_throws_does_no_harm()
     {
         var closed = new TaskCompletionSource();
@@ -501,3 +528,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
         }
     }
 }
+
+public sealed class ManagedAudioEngineTests() : AudioEngineTests(false);
+
+public sealed class NativeAudioEngineTests() : AudioEngineTests(true);

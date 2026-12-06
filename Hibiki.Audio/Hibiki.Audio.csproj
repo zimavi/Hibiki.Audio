@@ -2,6 +2,7 @@
   <!-- The engine core: public API, playback, DSP pipeline, buffering. No dependencies, no backends. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

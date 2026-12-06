@@ -20,7 +20,7 @@ internal sealed class GateRig : IDisposable
     private const int PrefillFrames = 4800; // 100 ms
     private const int FeedFrames = 480;
 
-    private readonly PcmRingBuffer _ring = new(Format.Channels, RingFrames);
+    private readonly PcmRingBuffer _ring;
     private readonly AudioPipeline _pipeline = new(Format, BufferFrames);
     private readonly AudioTapBuffer _taps = new(Format, BufferFrames, 64);
     private readonly Thread _feeder;
@@ -28,7 +28,27 @@ internal sealed class GateRig : IDisposable
     private volatile bool _stopping;
     private double _analysisLevel;
 
-    public GateRig(IAudioOutputBackend backend, string? deviceId, float volume)
+    public GateRig(IAudioOutputBackend backend, string? deviceId, float volume, SampleStorage storage = SampleStorage.Managed)
+    {
+        _ring = new PcmRingBuffer(Format.Channels, RingFrames, storage);
+        _feeder = new Thread(Feed) { IsBackground = true, Name = "gate feeder" };
+        _analysis = new Thread(Analyse) { IsBackground = true, Name = "gate analysis" };
+
+        try
+        {
+            Device = Wire(backend, deviceId, volume);
+        }
+        catch
+        {
+            // The threads and what they use go in the order Dispose uses; there is no device yet.
+            StopThreads();
+            _pipeline.Dispose();
+            _ring.Dispose();
+            throw;
+        }
+    }
+
+    private IAudioOutputDevice Wire(IAudioOutputBackend backend, string? deviceId, float volume)
     {
         var safety = new OutputSafetyStage(Format) { Volume = volume };
         Renderer = new AudioRenderer(_ring, _pipeline, safety, Format, BufferFrames, PrefillFrames);
@@ -54,17 +74,15 @@ internal sealed class GateRig : IDisposable
         Renderer.PublishStart(1, 0, 0);
         Renderer.Playing = true;
 
-        _feeder = new Thread(Feed) { IsBackground = true, Name = "gate feeder" };
-        _analysis = new Thread(Analyse) { IsBackground = true, Name = "gate analysis" };
         _feeder.Start();
         _analysis.Start();
         while (_ring.AvailableFrames < PrefillFrames)
             Thread.Sleep(1);
 
-        Device = backend.Open(deviceId, Format, BufferFrames, Renderer);
+        return backend.Open(deviceId, Format, BufferFrames, Renderer);
     }
 
-    public AudioRenderer Renderer { get; }
+    public AudioRenderer Renderer { get; private set; } = null!;
 
     public IAudioOutputDevice Device { get; }
 
@@ -72,11 +90,21 @@ internal sealed class GateRig : IDisposable
 
     public void Dispose()
     {
-        Device.Dispose(); // no callback runs after this
-        _stopping = true;
-        _feeder.Join();
-        _analysis.Join();
+        // Device first (no callback runs after it), then the threads, and only then what they all use.
+        Device.Dispose();
+        StopThreads();
         _pipeline.Dispose();
+        _ring.Dispose();
+    }
+
+    private void StopThreads()
+    {
+        _stopping = true;
+        if (_feeder.IsAlive)
+            _feeder.Join();
+
+        if (_analysis.IsAlive)
+            _analysis.Join();
     }
 
     private void Feed()

@@ -61,6 +61,7 @@ public sealed class AudioEngine : IAsyncDisposable
     private readonly AudioFormat _format;
     private readonly IAudioOutputBackend _output;
     private readonly IAudioOutputDevice _device;
+    private readonly PcmRingBuffer _ring;
     private readonly AudioPipeline _pipeline;
     private readonly OutputSafetyStage _safety;
     private readonly AudioRenderer _renderer;
@@ -88,14 +89,27 @@ public sealed class AudioEngine : IAsyncDisposable
         AudioFormat format,
         int ringFrames,
         int prefillFrames,
-        int periodFrames)
+        int periodFrames,
+        SampleStorage storage = SampleStorage.Managed)
     {
         _format = format;
         _output = output;
         _pipeline = new AudioPipeline(format, periodFrames);
         _safety = new OutputSafetyStage(format);
-        var ring = new PcmRingBuffer(format.Channels, ringFrames);
-        _renderer = new AudioRenderer(ring, _pipeline, _safety, format, periodFrames, prefillFrames);
+
+        // Whatever fails below, what was made is released in the order that keeps it safe: the device first (no
+        // callback runs after it), then the worker thread, and only then what they used.
+        try
+        {
+            _ring = new PcmRingBuffer(format.Channels, ringFrames, storage);
+        }
+        catch
+        {
+            _pipeline.Dispose();
+            throw;
+        }
+
+        _renderer = new AudioRenderer(_ring, _pipeline, _safety, format, periodFrames, prefillFrames);
 
         try
         {
@@ -104,12 +118,24 @@ public sealed class AudioEngine : IAsyncDisposable
         catch
         {
             _pipeline.Dispose();
+            _ring.Dispose();
+            throw;
+        }
+
+        try
+        {
+            _worker = new DecoderWorker(_ring, _renderer, format, decoder, (generation, exception) =>
+                Volatile.Write(ref _workerFailure, new WorkerFailure(generation, exception)));
+        }
+        catch
+        {
+            _device.Dispose();
+            _pipeline.Dispose();
+            _ring.Dispose();
             throw;
         }
 
         _device.Notified += OnDeviceNotified;
-        _worker = new DecoderWorker(ring, _renderer, format, decoder, (generation, exception) =>
-            Volatile.Write(ref _workerFailure, new WorkerFailure(generation, exception)));
         _eventLoop = Task.Run(RunEventsAsync);
         _monitor = Task.Run(MonitorAsync);
     }
@@ -315,15 +341,41 @@ public sealed class AudioEngine : IAsyncDisposable
         await _stopMonitor.CancelAsync();
         await _monitor;
 
+        // The order matters. The device's callback reads the ring and runs the pipeline; the worker thread writes the
+        // ring. Neither may run when those go, so: device (returns once no callback runs), worker (joins its thread),
+        // then pipeline and ring. If the device cannot say it has stopped, what its callback uses is left alone.
+        List<Exception>? failures = null;
+        var deviceStopped = Release(_device, ref failures);
+        Release(_worker, ref failures);
+        if (deviceStopped)
+        {
+            Release(_pipeline, ref failures);
+            Release(_ring, ref failures);
+        }
+
         _device.Notified -= OnDeviceNotified;
-        _device.Dispose();
-        _worker.Dispose();
-        _pipeline.Dispose();
-        _output.Dispose();
+        Release(_output, ref failures);
 
         _events.Writer.Complete();
         await _eventLoop;
         _stopMonitor.Dispose();
+
+        if (failures is not null)
+            throw new AggregateException("Disposing the engine failed.", failures);
+    }
+
+    private static bool Release(IDisposable disposable, ref List<Exception>? failures)
+    {
+        try
+        {
+            disposable.Dispose();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            (failures ??= []).Add(exception);
+            return false;
+        }
     }
 
     // Commands, under the semaphore -----------------------------------------------------------------------------

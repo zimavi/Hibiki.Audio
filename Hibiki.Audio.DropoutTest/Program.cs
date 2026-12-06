@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
 using Hibiki.Audio.Backends;
+using Hibiki.Audio.Buffering;
 using Hibiki.Audio.DropoutTest;
 using Hibiki.Audio.Miniaudio;
 
@@ -23,6 +24,7 @@ const string usage = """
       --periods <n>         periods of 512 frames in the device buffer (default: the backend's, 6, so 64 ms at 48 kHz)
       --summary-file <path> append one JSON line per measured or forced run (for scripts)
       --label <text>        a name for the run, copied into the summary line
+      --native-buffers      keep the ring's samples in unmanaged memory (NativeMemory) instead of a managed array
       --no-large            leave out the load's large (over 85 KB, large object heap) arrays
       --latency-mode <m>    set GCSettings.LatencyMode: batch, interactive, lowlatency or sustained (default: the
                             runtime's own, interactive). An experiment, not a recommendation.
@@ -42,6 +44,7 @@ var loadThreads = 2;
 var churn = 100;
 var mutations = 20_000;
 var largeObjects = true;
+var storage = SampleStorage.Managed;
 var periods = MiniaudioOutputBackend.DefaultPeriods;
 string? summaryFile = null;
 var label = "";
@@ -68,6 +71,7 @@ try
             case "--churn-mb": churn = (int)Number(); break;
             case "--mutations": mutations = (int)Number(); break;
             case "--no-large": largeObjects = false; break;
+            case "--native-buffers": storage = SampleStorage.Native; break;
             case "--periods": periods = (int)Number(); break;
             case "--summary-file": summaryFile = Value(); break;
             case "--label": label = Value(); break;
@@ -133,7 +137,7 @@ try
     if (warmup > 0)
     {
         Console.WriteLine($"Warm-up, {warmup:F0} s ...");
-        using var warmRig = new GateRig(backend, deviceId, volume);
+        using var warmRig = new GateRig(backend, deviceId, volume, storage);
         warmRig.Start();
         cancellation.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(warmup));
     }
@@ -152,7 +156,7 @@ try
         Console.WriteLine();
         Console.WriteLine($"== {title}: {length.TotalMinutes:F1} min, volume {volume}");
 
-        using var rig = new GateRig(backend, deviceId, volume);
+        using var rig = new GateRig(backend, deviceId, volume, storage);
         var device = rig.Device;
         Console.WriteLine($"Device: {device.AudioSystem}, {device.Name}, {device.DeviceFormat.SampleRate} Hz, {device.DeviceFormat.Channels} ch, " +
                           $"{device.PeriodFrames} frames x {device.Periods} periods, estimated latency {device.LatencyFrames * 1000.0 / GateRig.Format.SampleRate:F1} ms");
@@ -233,6 +237,7 @@ try
                 periodFrames = device.PeriodFrames,
                 bufferMs = Math.Round(final.BufferDuration.TotalMilliseconds, 1),
                 largeObjects,
+                sampleStorage = storage.ToString(),
                 latencyMode = GCSettings.LatencyMode.ToString(),
                 minutes = Math.Round(clock.Elapsed.TotalMinutes, 2),
                 interrupted,
