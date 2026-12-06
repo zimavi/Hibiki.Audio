@@ -7,13 +7,13 @@ namespace Hibiki.Audio.Tests;
 public class AudioRendererTests
 {
     private const int Latency = 240; // the safety stage's delay at 48 kHz
+    private const int Ramp = 240; // 5 ms
     private const int Block = 512;
     private const int Prefill = 200;
 
     private readonly PcmRingBuffer _ring = new(1, 8192);
     private readonly AudioPipeline _pipeline = new(new AudioFormat(48000, 1), Block);
     private readonly AudioRenderer _renderer;
-    private long _written;
 
     public AudioRendererTests()
     {
@@ -23,7 +23,21 @@ public class AudioRendererTests
     /// <summary>Source frame <paramref name="frame"/> as a sample: never zero, unique, and below 1 for 900,000 frames.</summary>
     private static float Sample(long frame) => (frame + 1) * 1e-6f;
 
-    /// <summary>Starts generation 1 at source frame 0 and writes this many frames.</summary>
+    /// <summary>The fade-in's gain for the audio frame that is <paramref name="since"/> frames into a generation.</summary>
+    private static float FadeIn(long since) => (float)Math.Min(since + 1, Ramp) / Ramp;
+
+    /// <summary>What comes out for source frames from <paramref name="source"/>, the first one being the start of a fade-in.</summary>
+    private static IEnumerable<float> Faded(long source, int count) =>
+        Enumerable.Range(0, count).Select(i => Sample(source + i) * FadeIn(i));
+
+    /// <summary>What comes out for source frames while the fade-out runs from full to nothing.</summary>
+    private static IEnumerable<float> FadedOut(long source) =>
+        Enumerable.Range(0, Ramp).Select(j => Sample(source + j) * ((float)(Ramp - 1 - j) / Ramp));
+
+    private static IEnumerable<float> Plain(long source, int count) =>
+        Enumerable.Range(0, count).Select(i => Sample(source + i));
+
+    /// <summary>Starts a generation and writes this many frames of <see cref="Sample"/>.</summary>
     private void Start(int frames, long generation = 1, long sourceFrame = 0, bool play = true)
     {
         _renderer.BeginGeneration(generation);
@@ -32,12 +46,11 @@ public class AudioRendererTests
         _renderer.Playing = play;
     }
 
-    private void Write(int frames, long sourceFrame)
-    {
-        var samples = Enumerable.Range(0, frames).Select(i => Sample(sourceFrame + i)).ToArray();
-        Assert.Equal(frames, _ring.Write(samples));
-        _written += frames;
-    }
+    private void Write(int frames, long sourceFrame) =>
+        Assert.Equal(frames, _ring.Write([.. Plain(sourceFrame, frames)]));
+
+    private void WriteConstant(int frames, float value) =>
+        Assert.Equal(frames, _ring.Write(TestAudio.Filled(frames, value)));
 
     private float[] Pull(int frames, int calls = 1)
     {
@@ -61,18 +74,21 @@ public class AudioRendererTests
 
         Assert.Equal(Silence(600), Pull(300, 2));
         Assert.Equal((0L, 0L, 1000), (_renderer.Generation, _ring.ReadPosition, _ring.AvailableFrames));
+        Assert.True(_renderer.IsSilent);
     }
 
     [Fact]
-    public void Audio_comes_out_in_order_after_the_safety_stage_delay()
+    public void Audio_comes_out_in_order_after_the_safety_stage_delay_fading_in()
     {
         Start(2000);
 
         var output = Pull(1000, 2);
 
         Assert.Equal(Silence(Latency), output[..Latency]);
-        Assert.Equal(Enumerable.Range(0, 2000 - Latency).Select(i => Sample(i)), output[Latency..]);
+        Assert.Equal(Faded(0, Ramp), output[Latency..(Latency + Ramp)]);
+        Assert.Equal(Plain(Ramp, 2000 - Latency - Ramp), output[(Latency + Ramp)..]);
         Assert.Equal((1L, 2000L), _renderer.Position);
+        Assert.False(_renderer.IsSilent);
     }
 
     [Theory]
@@ -89,40 +105,69 @@ public class AudioRendererTests
 
         var output = Pull(callback, calls)[..5000];
 
-        Assert.Equal(Enumerable.Range(0, 5000 - Latency).Select(i => Sample(i)), output[Latency..]);
+        Assert.Equal(Faded(0, Ramp), output[Latency..(Latency + Ramp)]);
+        Assert.Equal(Plain(Ramp, 5000 - Latency - Ramp), output[(Latency + Ramp)..]);
     }
 
     [Fact]
-    public void The_pipeline_gets_blocks_no_larger_than_the_maximum_with_their_place_in_the_source()
+    public void The_pipeline_gets_blocks_no_larger_than_the_maximum_with_their_place_in_the_source_before_any_fade()
     {
-        var seen = new List<(int Frames, long Position, long Generation, bool Discontinuity)>();
+        var seen = new List<(int Frames, long Position, long Generation, bool Discontinuity, float First)>();
         _pipeline.Register(AudioPipelineStage.Input, (Span<float> s, in AudioProcessingContext c) =>
-            seen.Add((c.FrameCount, c.FramePosition, c.StreamGeneration, c.IsDiscontinuity)));
+            seen.Add((c.FrameCount, c.FramePosition, c.StreamGeneration, c.IsDiscontinuity, s[0])));
         Start(2000, sourceFrame: 7000);
 
         Pull(1300);
 
         Assert.Equal(
-            [(512, 7000L, 1L, true), (512, 7512L, 1L, false), (276, 8024L, 1L, false)],
+            [(512, 7000L, 1L, true, Sample(7000)), (512, 7512L, 1L, false, Sample(7512)), (276, 8024L, 1L, false, Sample(8024))],
             seen);
     }
 
     [Fact]
-    public void Pausing_plays_silence_without_using_up_the_ring_and_resuming_loses_nothing()
+    public void Pausing_fades_out_over_five_milliseconds_then_holds_and_resuming_fades_in_losing_nothing()
     {
         Start(3000);
-        var first = Pull(700);
+        var first = Pull(700); // the audio leaving by now is frames 0 to 459
 
         _renderer.Playing = false;
-        var paused = Pull(700, 3);
+        var fading = Pull(700);
         var held = _renderer.Position;
+        var silentWhilePaused = _renderer.IsSilent;
+        var paused = Pull(500);
         _renderer.Playing = true;
         var rest = Pull(1000);
 
-        Assert.Equal(Silence(2100), paused);
-        Assert.Equal((1L, 700L), held);
-        float[] heard = [.. first, .. rest];
-        Assert.Equal(Enumerable.Range(0, 1700 - Latency).Select(i => Sample(i)), heard[Latency..]);
+        Assert.Equal(FadedOut(460), fading[..Ramp]);
+        Assert.All(fading[Ramp..], x => Assert.Equal(0, x));
+        Assert.Equal((1L, 940L), held); // the fade used up 240 frames of the ring, no more
+        Assert.True(silentWhilePaused);
+        Assert.Equal(Silence(500), paused);
+        Assert.Equal((1L, 1940L), _renderer.Position);
+        Assert.Equal(Enumerable.Range(0, Ramp).Select(j => Sample(700 + j) * FadeIn(j)), rest[..Ramp]);
+        Assert.Equal(Plain(700 + Ramp, 1000 - Ramp), rest[Ramp..]);
+        Assert.False(_renderer.IsSilent);
+        Assert.NotEmpty(first);
+    }
+
+    [Fact]
+    public void A_fade_never_jumps_whenever_it_is_reversed()
+    {
+        _renderer.BeginGeneration(1);
+        _renderer.PublishStart(1, 0, 0);
+        WriteConstant(8000, 0.5f);
+        _renderer.Playing = true;
+
+        var output = new List<float>();
+        output.AddRange(Pull(Latency + 100)); // the fade-in has made it 100 frames in
+        _renderer.Playing = false;
+        output.AddRange(Pull(60)); // fading out again, part of the way
+        _renderer.Playing = true;
+        output.AddRange(Pull(1000));
+
+        var largestStep = output.Zip(output.Skip(1), (a, b) => Math.Abs(b - a)).Max();
+        Assert.True(largestStep <= 0.5f / Ramp * 1.001f, largestStep.ToString());
+        Assert.Equal(0.5f, output[^1]);
     }
 
     [Fact]
@@ -134,7 +179,7 @@ public class AudioRendererTests
 
         var dry = Pull(1000);
 
-        Assert.Equal(Enumerable.Range(0, 300).Select(i => Sample(i)), dry[Latency..(Latency + 300)]);
+        Assert.Equal(Faded(0, 300), dry[Latency..(Latency + 300)]);
         Assert.All(dry[(Latency + 300)..], x => Assert.Equal(0, x)); // the tail comes out of the safety stage, then silence
         Assert.Equal(1, _renderer.UnderrunEvents);
         Assert.Equal(700, _renderer.UnderrunFrames);
@@ -154,7 +199,7 @@ public class AudioRendererTests
         Assert.Equal([(512, true), (488, false)], seen[^2..]);
         Assert.Equal(300L + 1000, _renderer.Position.Frame);
         Assert.Equal(Silence(Latency), resumed[..Latency]);
-        Assert.Equal(Enumerable.Range(300, 1000 - Latency).Select(i => Sample(i)), resumed[Latency..]);
+        Assert.Equal(Plain(300, 1000 - Latency), resumed[Latency..]); // no fade at the edges of an underrun
     }
 
     [Fact]
@@ -167,22 +212,25 @@ public class AudioRendererTests
         Assert.Equal(0, _renderer.UnderrunFrames);
 
         Write(Prefill, 100);
-        Assert.Equal(Sample(0), Pull(1000)[Latency]);
+        Assert.Equal(Sample(0) * FadeIn(0), Pull(1000)[Latency]);
     }
 
     [Fact]
-    public void A_seek_drops_the_old_audio_resets_processors_and_continues_from_the_new_position()
+    public void A_seek_fades_the_old_audio_out_then_drops_it_resets_processors_and_fades_the_new_audio_in()
     {
         var processor = new SpyProcessor();
         _pipeline.Register(AudioPipelineStage.Character, processor);
         Start(6000);
-        Pull(1000);
+        Pull(1000); // audio leaving by now: frames 0 to 759
         var resetsBefore = processor.Resets;
 
         _renderer.BeginGeneration(2);
-        var before = Pull(300);
-        Assert.Equal(Silence(300), before); // old audio is gone as soon as the change is seen, and the new start is not yet known
-        Assert.Equal((1L, 1000L), _renderer.Position);
+        var fading = Pull(300);
+
+        Assert.Equal(FadedOut(760), fading[..Ramp]);
+        Assert.All(fading[Ramp..], x => Assert.Equal(0, x));
+        Assert.Equal((1L, 1240L), _renderer.Position);
+        Assert.True(_renderer.IsSilent); // the start of the new generation is not known yet
 
         _renderer.PublishStart(2, _ring.WritePosition, 90000);
         Write(2000, 90000);
@@ -190,9 +238,30 @@ public class AudioRendererTests
 
         Assert.Equal(resetsBefore + 1, processor.Resets);
         Assert.Equal(Silence(Latency), after[..Latency]);
-        Assert.Equal(Enumerable.Range(90000, 1000 - Latency).Select(i => Sample(i)), after[Latency..]);
+        Assert.Equal(Faded(90000, Ramp), after[Latency..(Latency + Ramp)]);
+        Assert.Equal(Plain(90000 + Ramp, 1000 - Latency - Ramp), after[(Latency + Ramp)..]);
         Assert.Equal((2L, 91000L), _renderer.Position);
         Assert.Equal(0, _renderer.UnderrunEvents);
+    }
+
+    [Fact]
+    public void A_seek_never_makes_the_output_jump_and_none_of_the_old_audio_comes_after_the_new()
+    {
+        _renderer.BeginGeneration(1);
+        _renderer.PublishStart(1, 0, 0);
+        WriteConstant(6000, 0.5f);
+        _renderer.Playing = true;
+        var output = new List<float>(Pull(2000));
+
+        _renderer.BeginGeneration(2);
+        _renderer.PublishStart(2, _ring.WritePosition, 0); // already there: the old audio is still fading
+        WriteConstant(4000, 0.25f); // what is left of the old audio takes the rest of the ring
+        output.AddRange(Pull(3000, 2)); // the first call fades out, the second takes up the new generation
+
+        var largestStep = output.Zip(output.Skip(1), (a, b) => Math.Abs(b - a)).Max();
+        Assert.True(largestStep <= 0.5f / Ramp * 1.001f, largestStep.ToString());
+        Assert.All(output.Skip(2000 + Ramp), x => Assert.True(x <= 0.25f, x.ToString())); // nothing of the old audio after its fade
+        Assert.Equal(0.25f, output[^1]);
     }
 
     [Fact]
@@ -201,6 +270,7 @@ public class AudioRendererTests
         Start(3000);
         Pull(500);
         _renderer.Playing = false;
+        Pull(300); // the fade-out
 
         _renderer.BeginGeneration(2);
         _renderer.PublishStart(2, _ring.WritePosition, 12345);
@@ -209,7 +279,7 @@ public class AudioRendererTests
         Assert.Equal(Silence(100), Pull(100));
         Assert.Equal((2L, 12345L), _renderer.Position);
         _renderer.Playing = true;
-        Assert.Equal(Sample(12345), Pull(1000)[Latency]);
+        Assert.Equal(Sample(12345) * FadeIn(0), Pull(1000)[Latency]);
     }
 
     [Fact]
@@ -229,10 +299,12 @@ public class AudioRendererTests
 
         Assert.True(reported >= 1000 + Latency - 1, reported.ToString()); // not before the tail came out
         Assert.True(reported <= 1000 + Latency + 100, reported.ToString());
-        Assert.Equal(Enumerable.Range(0, 1000).Select(i => Sample(i)), output.Skip(Latency).Take(1000));
+        Assert.Equal(Faded(0, Ramp), output.Skip(Latency).Take(Ramp));
+        Assert.Equal(Plain(Ramp, 1000 - Ramp), output.Skip(Latency + Ramp).Take(1000 - Ramp)); // no fade at the end
         Assert.All(output.Skip(Latency + 1000), x => Assert.Equal(0, x));
         Assert.Equal(0, _renderer.UnderrunEvents);
         Assert.Equal(1000L, _renderer.Position.Frame);
+        Assert.True(_renderer.IsSilent);
     }
 
     [Fact]
@@ -243,7 +315,7 @@ public class AudioRendererTests
 
         var output = Pull(1000);
 
-        Assert.Equal(Enumerable.Range(0, 50).Select(i => Sample(i)), output.Skip(Latency).Take(50));
+        Assert.Equal(Faded(0, 50), output.Skip(Latency).Take(50));
         Assert.Equal(1L, _renderer.EndedGeneration);
         Assert.Equal(0, _renderer.UnderrunEvents);
     }
@@ -259,7 +331,7 @@ public class AudioRendererTests
 
         Start(2000, generation: 2, sourceFrame: 0);
 
-        Assert.Equal(Sample(0), Pull(1000)[Latency]);
+        Assert.Equal(Sample(0) * FadeIn(0), Pull(1000)[Latency]);
         Assert.Equal(1L, _renderer.EndedGeneration);
     }
 
@@ -290,7 +362,7 @@ public class AudioRendererTests
         _pipeline.Register(AudioPipelineStage.PostProcessing, new Processors.GainProcessor(0.5f));
         Start(0);
         var block = new float[700];
-        var chunk = Enumerable.Range(0, 700).Select(i => Sample(i)).ToArray();
+        var chunk = Plain(0, 700).ToArray();
         for (var i = 0; i < 20; i++)
         {
             _ring.Write(chunk);
@@ -303,6 +375,12 @@ public class AudioRendererTests
             _ring.Write(chunk);
             _renderer.Render(block);
             _ = _renderer.Position;
+            if (i % 500 == 0)
+            {
+                _renderer.Playing = false; // fades allocate nothing either
+                _renderer.Render(block);
+                _renderer.Playing = true;
+            }
         }
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
@@ -324,7 +402,7 @@ public class AudioRendererTests
             {
                 cancellation.ThrowIfCancellationRequested();
                 var wanted = Math.Min(random.Next(1, 700), total - next);
-                var block = Enumerable.Range(next, wanted).Select(i => Sample(i)).ToArray();
+                var block = Plain(next, wanted).ToArray();
                 var done = 0;
                 while (done < wanted)
                 {
@@ -353,6 +431,8 @@ public class AudioRendererTests
 
         await decoder;
 
-        Assert.Equal(Enumerable.Range(0, total).Select(i => Sample(i)), heard);
+        // The fade-in covers the first frames, wherever an underrun falls in it.
+        Assert.Equal(Plain(Ramp, total - Ramp), heard.Skip(Ramp));
+        Assert.Equal(total, heard.Count);
     }
 }

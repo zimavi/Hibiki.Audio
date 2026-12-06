@@ -5,15 +5,16 @@ namespace Hibiki.Audio.Rendering;
 
 /// <summary>
 /// Fills the device's buffers: takes frames from the ring, runs the pipeline over them in blocks, then the output
-/// safety stage over everything, silence included. <see cref="Render"/> belongs to the device's thread and takes no
-/// lock and allocates nothing; the other methods are for the thread named on each.
+/// safety stage over everything, silence included, and finally a 5 ms fade where playback starts or stops.
+/// <see cref="Render"/> belongs to the device's thread and takes no lock and allocates nothing; the other methods are
+/// for the thread named on each.
 /// </summary>
 /// <remarks>
 /// A stream generation is one run of audio: an open or a seek starts a new one. The control side calls
-/// <see cref="BeginGeneration"/>, the decoder thread then seeks, publishes where the new audio begins in the ring
-/// with <see cref="PublishStart"/> and writes it. Until the renderer has found that start it plays silence, so nothing
-/// of the old generation is heard after it noticed the change, and on finding it discards what is in the ring before
-/// it. Generation 0 is "nothing loaded".
+/// <see cref="BeginGeneration"/>; the old generation then fades out over what is left of it in the ring. The decoder
+/// thread seeks, publishes where the new audio begins in the ring with <see cref="PublishStart"/> and writes it. Once
+/// the old generation has faded out and the start is known, the renderer discards what is in the ring before the
+/// start and continues from there, fading in. Generation 0 is "nothing loaded".
 /// </remarks>
 internal sealed class AudioRenderer
 {
@@ -23,6 +24,7 @@ internal sealed class AudioRenderer
     private readonly AudioFormat _format;
     private readonly int _maximumBlockSize;
     private readonly int _prefillFrames;
+    private readonly int _fadeFrames;
 
     private long _targetGeneration;
     private GenerationStart? _start;
@@ -38,6 +40,9 @@ internal sealed class AudioRenderer
     private bool _draining;
     private int _drainLeft;
     private bool _ended;
+    private int _fadePosition; // 0 silent .. _fadeFrames full
+    private int _fadeHold; // frames of the new generation's delay still to pass before the fade-in starts
+    private bool _fadeInPending;
 
     private int _positionVersion;
     private long _positionGeneration;
@@ -46,6 +51,7 @@ internal sealed class AudioRenderer
     private long _callbacks;
     private long _underrunEvents;
     private long _underrunFrames;
+    private bool _silent = true;
     private Exception? _failure;
 
     /// <param name="prefillFrames">
@@ -73,15 +79,26 @@ internal sealed class AudioRenderer
         _format = format;
         _maximumBlockSize = maximumBlockSize;
         _prefillFrames = prefillFrames;
+        _fadeFrames = Math.Max(1, format.SampleRate / 200); // 5 ms
         Volatile.Write(ref _endedGeneration, -1);
     }
 
-    /// <summary>Whether audio is being played. Paused or not, a new generation is still picked up.</summary>
+    /// <summary>
+    /// Whether audio is wanted. Setting it to false fades the audio out over 5 ms and then plays silence, leaving the
+    /// ring and the position alone; true fades it back in. Paused or not, a new generation is still picked up.
+    /// </summary>
     public bool Playing
     {
         get => _playing;
         set => _playing = value;
     }
+
+    /// <summary>
+    /// True once the output has gone silent for good until something changes: nothing is loaded, the audio has
+    /// ended, or it has faded out after <see cref="Playing"/> was set to false or a new generation was begun. The
+    /// device can be stopped then without cutting anything off.
+    /// </summary>
+    public bool IsSilent => Volatile.Read(ref _silent);
 
     /// <summary>The generation whose audio is being played, or the last one before the renderer has found a new start.</summary>
     public long Generation => Position.Generation;
@@ -120,7 +137,7 @@ internal sealed class AudioRenderer
     /// <summary>What the rendering thread last caught, if anything. Rendering went on with silence.</summary>
     public Exception? Failure => Volatile.Read(ref _failure);
 
-    /// <summary>Control side. Silences the old generation as soon as the renderer sees it.</summary>
+    /// <summary>Control side. The renderer fades the old generation out as soon as it sees this.</summary>
     public void BeginGeneration(long generation) => Volatile.Write(ref _targetGeneration, generation);
 
     /// <summary>Decoder thread. After seeking, before writing the first frame of the generation.</summary>
@@ -156,30 +173,32 @@ internal sealed class AudioRenderer
         output[whole..].Clear();
         output = output[..whole];
 
-        var waitingForStart = !Follow();
+        var onTarget = Follow();
+        var wanted = onTarget && _playing && _generation != 0 && !_ended;
 
-        if (_generation == 0 || waitingForStart || !_playing || _ended)
+        if (_generation == 0 || _ended || (!wanted && _fadePosition == 0))
         {
             output.Clear();
         }
         else
         {
             for (var offset = 0; offset < output.Length; offset += _maximumBlockSize * channels)
-                RenderBlock(output.Slice(offset, Math.Min(_maximumBlockSize * channels, output.Length - offset)));
+                RenderBlock(output.Slice(offset, Math.Min(_maximumBlockSize * channels, output.Length - offset)), wanted);
         }
 
+        Volatile.Write(ref _silent, _generation == 0 || _ended || (!wanted && _fadePosition == 0));
         PublishPosition();
     }
 
-    /// <summary>Switches to the target generation once the decoder has said where it starts.</summary>
-    /// <returns>False while the target generation has not started yet: the current one is over.</returns>
+    /// <summary>Switches to the target generation once the old one has faded out and the decoder has said where it starts.</summary>
+    /// <returns>False while the target generation has not been taken up: the current one is over.</returns>
     private bool Follow()
     {
         var target = Volatile.Read(ref _targetGeneration);
         if (target == _generation)
             return true;
 
-        if (Volatile.Read(ref _start) is not { } start || start.Generation != target)
+        if (_fadePosition > 0 || Volatile.Read(ref _start) is not { } start || start.Generation != target)
             return false;
 
         _ring.SkipTo(start.RingPosition);
@@ -192,13 +211,21 @@ internal sealed class AudioRenderer
         _discontinuity = true;
         _draining = false;
         _ended = false;
+        _fadeInPending = true;
         return true;
     }
 
-    private void RenderBlock(Span<float> block)
+    private void RenderBlock(Span<float> block, bool wanted)
     {
         var channels = _format.Channels;
-        var frames = block.Length / channels;
+
+        // A fade-out only lasts as long as there is fade left: after that the audio stays in the ring.
+        var frames = wanted ? block.Length / channels : Math.Min(block.Length / channels, _fadePosition);
+        block[(frames * channels)..].Clear();
+        if (frames == 0)
+            return;
+
+        block = block[..(frames * channels)];
         var end = Volatile.Read(ref _end) is { } e && e.Generation == _generation ? e : null;
         var real = 0;
         var ranDry = false;
@@ -212,7 +239,16 @@ internal sealed class AudioRenderer
         else
         {
             if (_buffering && Ready(end))
+            {
                 _buffering = false;
+                if (_fadeInPending)
+                {
+                    // The fade-in belongs to the audio, which leaves the safety stage after its delay.
+                    _fadeInPending = false;
+                    _fadePosition = 0;
+                    _fadeHold = _safety.LatencyFrames;
+                }
+            }
 
             if (!_buffering)
             {
@@ -253,11 +289,39 @@ internal sealed class AudioRenderer
             _discontinuity = true;
 
         _safety.Process(block);
+        Fade(block, wanted);
 
         if (_draining && _drainLeft <= 0)
         {
             _ended = true;
+            _fadePosition = 0; // nothing is left to fade, and a later generation must not wait for it
             Volatile.Write(ref _endedGeneration, _generation);
+        }
+    }
+
+    /// <summary>Moves the fade one step per frame towards what is wanted and applies it.</summary>
+    private void Fade(Span<float> block, bool wanted)
+    {
+        if (wanted && _fadePosition == _fadeFrames && _fadeHold == 0)
+            return;
+
+        var channels = _format.Channels;
+        for (var offset = 0; offset < block.Length; offset += channels)
+        {
+            float gain;
+            if (_fadeHold > 0)
+            {
+                _fadeHold--;
+                gain = 0;
+            }
+            else
+            {
+                _fadePosition = wanted ? Math.Min(_fadeFrames, _fadePosition + 1) : Math.Max(0, _fadePosition - 1);
+                gain = (float)_fadePosition / _fadeFrames;
+            }
+
+            foreach (ref var sample in block.Slice(offset, channels))
+                sample *= gain;
         }
     }
 
