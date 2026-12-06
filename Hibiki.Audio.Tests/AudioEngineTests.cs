@@ -1,0 +1,503 @@
+using Hibiki.Audio.Backends;
+
+namespace Hibiki.Audio.Tests;
+
+public sealed class AudioEngineTests : IAsyncLifetime
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    private readonly VirtualOutputBackend _backend = new();
+    private readonly List<string> _events = [];
+    private readonly List<Exception> _errors = [];
+    private AudioEngine _engine = null!;
+
+    public ValueTask InitializeAsync()
+    {
+        _engine = new AudioEngineBuilder().UseOutput(_backend).Build();
+        _engine.StateChanged += (_, e) => Record($"{e.Previous}>{e.Current}");
+        _engine.Ended += (_, _) => Record("Ended");
+        _engine.Error += (_, e) =>
+        {
+            lock (_errors)
+                _errors.Add(e.Exception);
+        };
+        return ValueTask.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync() => await _engine.DisposeAsync();
+
+    private VirtualOutputDevice Device => _backend.Device!;
+
+    private void Record(string text)
+    {
+        lock (_events)
+            _events.Add(text);
+    }
+
+    private string Events()
+    {
+        lock (_events)
+            return string.Join(", ", _events);
+    }
+
+    private static AudioSource Tone(long? length = null, bool canSeek = true, Action<ToneDecoder>? created = null) =>
+        AudioSource.FromDecoder(format =>
+        {
+            var decoder = new ToneDecoder(format, length, canSeek);
+            created?.Invoke(decoder);
+            return decoder;
+        });
+
+    private static async Task Eventually(Func<bool> condition, string what = "the condition")
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(stopwatch.Elapsed < Timeout, $"Timed out waiting for {what}.");
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private Task InState(AudioEngineState state) => Eventually(() => _engine.State == state, $"state {state}");
+
+    [Fact]
+    public void A_new_engine_is_closed_with_nothing_loaded()
+    {
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
+        Assert.Null(_engine.SourceInfo);
+        Assert.Null(_engine.Duration);
+        Assert.False(_engine.CanSeek);
+        Assert.Equal(TimeSpan.Zero, _engine.Position);
+        Assert.Equal(new AudioFormat(48000, 2), _engine.Format);
+        Assert.NotNull(_engine.Pipeline);
+        Assert.False(Device.Running);
+    }
+
+    [Fact]
+    public async Task Commands_that_need_an_open_source_throw_when_closed_and_close_does_nothing()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PauseAsync(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.StopAsync(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.SeekAsync(TimeSpan.Zero, TestContext.Current.CancellationToken));
+
+        await _engine.CloseAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
+    }
+
+    [Fact]
+    public async Task Opening_gives_stopped_with_the_source_described_and_the_device_idle_afterwards()
+    {
+        await _engine.OpenAsync(Tone(length: 96000), TestContext.Current.CancellationToken);
+
+        Assert.Equal(AudioEngineState.Stopped, _engine.State);
+        Assert.Equal("test-tone", _engine.SourceInfo!.Codec);
+        Assert.Equal(TimeSpan.FromSeconds(2), _engine.Duration);
+        Assert.True(_engine.CanSeek);
+        Assert.Equal(TimeSpan.Zero, _engine.Position);
+
+        // The device ran to take up the new source and is stopped once that is done.
+        await Eventually(() => !Device.Running, "the idle device to stop");
+        Assert.Equal(1, Device.Starts);
+        Assert.Equal("Closed>Stopped", Events());
+    }
+
+    [Fact]
+    public async Task A_file_without_a_decoder_backend_cannot_be_opened_and_leaves_the_engine_closed()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.OpenAsync(AudioSource.FromFile("x.flac"), TestContext.Current.CancellationToken));
+
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
+    }
+
+    [Fact]
+    public async Task Playing_a_source_to_its_end_raises_ended_once_and_stops_the_device()
+    {
+        const int length = 24000;
+        await _engine.OpenAsync(Tone(length), TestContext.Current.CancellationToken);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+        await InState(AudioEngineState.Ended);
+        await Eventually(() => !Device.Running, "the device to stop after the end");
+        await Eventually(() => Events().EndsWith("Ended, Playing>Ended"), "the events");
+
+        Assert.Equal("Closed>Stopped, Stopped>Playing, Ended, Playing>Ended", Events());
+        Assert.Equal(TimeSpan.FromSeconds(0.5), _engine.Position);
+
+        var captured = Device.Captured();
+        var frames = Enumerable.Range(0, captured.Length / 2).Select(i => captured[i * 2]).ToArray();
+        Assert.InRange(frames.Count(s => s != 0), length - 600, length);
+        Assert.InRange(frames.Max(), 0.49f, 0.51f);
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task Pause_holds_the_position_and_silences_the_device_and_play_carries_on()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromMilliseconds(300), "playback to get going");
+
+        await _engine.PauseAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Paused, _engine.State);
+        await Eventually(() => !Device.Running, "the idle device to stop");
+
+        var held = _engine.Position;
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(held, _engine.Position);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > held + TimeSpan.FromMilliseconds(200), "playback to resume");
+        Assert.Equal(2, Device.Starts);
+    }
+
+    [Fact]
+    public async Task Redundant_commands_do_nothing()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await _engine.CloseAsync(TestContext.Current.CancellationToken);
+        await _engine.CloseAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("Closed>Stopped, Stopped>Playing, Playing>Closed", Events());
+    }
+
+    [Fact]
+    public async Task Stop_rewinds_to_the_start()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromMilliseconds(300), "playback to get going");
+
+        await _engine.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(AudioEngineState.Stopped, _engine.State);
+        Assert.Equal(TimeSpan.Zero, _engine.Position);
+        await Eventually(() => !Device.Running, "the idle device to stop");
+        Assert.Equal(TimeSpan.Zero, _engine.Position);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromMilliseconds(100), "playback from the start");
+    }
+
+    [Fact]
+    public async Task Stop_closes_a_source_that_cannot_seek()
+    {
+        var made = new List<ToneDecoder>();
+        await _engine.OpenAsync(Tone(canSeek: false, created: made.Add), TestContext.Current.CancellationToken);
+        Assert.False(_engine.CanSeek);
+
+        await _engine.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
+        Assert.True(made[0].Disposed);
+        Assert.Null(_engine.SourceInfo);
+    }
+
+    [Fact]
+    public async Task Seeking_moves_the_position_in_every_state_without_changing_it()
+    {
+        await _engine.OpenAsync(Tone(length: 480000), TestContext.Current.CancellationToken);
+
+        await _engine.SeekAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        Assert.Equal((AudioEngineState.Stopped, TimeSpan.FromSeconds(3)), (_engine.State, _engine.Position));
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromSeconds(3.2), "playback from the seek");
+
+        await _engine.SeekAsync(TimeSpan.FromSeconds(7), TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+        await Eventually(() => _engine.Position > TimeSpan.FromSeconds(7.1), "playback from the second seek");
+        Assert.True(_engine.Position < TimeSpan.FromSeconds(9));
+
+        await _engine.PauseAsync(TestContext.Current.CancellationToken);
+        await _engine.SeekAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Paused, _engine.State);
+        await Eventually(() => _engine.RenderedPosition < TimeSpan.FromSeconds(2) && _engine.RenderedPosition >= TimeSpan.FromSeconds(1), "the paused seek to be taken up");
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task A_seek_beyond_the_end_is_limited_to_the_length_and_a_seek_after_the_end_pauses()
+    {
+        await _engine.OpenAsync(Tone(length: 24000), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await InState(AudioEngineState.Ended);
+
+        await _engine.SeekAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+
+        Assert.Equal(AudioEngineState.Paused, _engine.State);
+        Assert.Equal(TimeSpan.FromSeconds(0.5), _engine.Position);
+    }
+
+    [Fact]
+    public async Task Playing_after_the_end_starts_again_from_the_start()
+    {
+        await _engine.OpenAsync(Tone(length: 24000), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await InState(AudioEngineState.Ended);
+        await Eventually(() => !Device.Running);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+        await Eventually(() => _events.Count(e => e == "Ended") == 2 && _engine.State == AudioEngineState.Ended, "the second end");
+
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task Seeking_or_negative_positions_are_checked()
+    {
+        await _engine.OpenAsync(Tone(canSeek: false), TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => _engine.SeekAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _engine.SeekAsync(TimeSpan.FromSeconds(-1), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Opening_replaces_what_was_open()
+    {
+        var made = new List<ToneDecoder>();
+        await _engine.OpenAsync(Tone(created: made.Add), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromMilliseconds(200));
+
+        await _engine.OpenAsync(Tone(length: 48000, created: made.Add), TestContext.Current.CancellationToken);
+
+        Assert.True(made[0].Disposed);
+        Assert.Equal(AudioEngineState.Stopped, _engine.State);
+        Assert.Equal(TimeSpan.FromSeconds(1), _engine.Duration);
+        Assert.Equal(TimeSpan.Zero, _engine.Position);
+    }
+
+    [Fact]
+    public async Task A_source_that_does_not_open_leaves_the_engine_closed_and_it_can_be_used_again()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            _engine.OpenAsync(AudioSource.FromDecoder(_ => throw new IOException("not audio")), TestContext.Current.CancellationToken));
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
+        await Eventually(() => !Device.Running, "the idle device to stop");
+
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Stopped, _engine.State);
+    }
+
+    [Fact]
+    public async Task A_decoder_that_fails_while_playing_faults_the_engine_until_something_is_opened()
+    {
+        await _engine.OpenAsync(AudioSource.FromDecoder(format => new FailingDecoder(format)), TestContext.Current.CancellationToken);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await InState(AudioEngineState.Faulted);
+        await Eventually(() => !Device.Running, "the device to stop");
+
+        Assert.Equal("damaged", Assert.Single(_errors).Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.SeekAsync(TimeSpan.Zero, TestContext.Current.CancellationToken));
+
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Stopped, _engine.State);
+    }
+
+    [Fact]
+    public async Task Close_works_from_faulted()
+    {
+        await _engine.OpenAsync(AudioSource.FromDecoder(format => new FailingDecoder(format)), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await InState(AudioEngineState.Faulted);
+
+        await _engine.CloseAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
+    }
+
+    [Fact]
+    public async Task A_device_that_will_not_start_makes_play_throw_and_changes_nothing()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await Eventually(() => !Device.Running);
+        Device.FailStart = true;
+
+        await Assert.ThrowsAsync<AudioBackendException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(AudioEngineState.Stopped, _engine.State);
+        Device.FailStart = false;
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+    }
+
+    [Fact]
+    public async Task A_lost_device_faults_the_engine()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        Device.Notify(AudioDeviceNotification.Lost);
+
+        await InState(AudioEngineState.Faulted);
+        Assert.IsType<AudioBackendException>(Assert.Single(_errors));
+    }
+
+    [Fact]
+    public async Task A_rerouted_device_changes_nothing()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        Device.Notify(AudioDeviceNotification.Rerouted);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+    }
+
+    [Fact]
+    public async Task Volume_scales_the_output()
+    {
+        Assert.Equal(1f, _engine.Volume);
+        _engine.Volume = 0.5f;
+        await _engine.OpenAsync(Tone(length: 24000), TestContext.Current.CancellationToken);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await InState(AudioEngineState.Ended);
+
+        Assert.InRange(Device.Captured().Max(), 0.24f, 0.26f);
+        Assert.Throws<ArgumentOutOfRangeException>(() => _engine.Volume = -1);
+    }
+
+    [Fact]
+    public async Task The_pipeline_processes_what_is_played()
+    {
+        long frames = 0;
+        using var _ = _engine.Pipeline.Register(Pipeline.AudioPipelineStage.Character, (samples, in context) =>
+        {
+            Interlocked.Add(ref frames, context.FrameCount);
+            samples.Clear();
+        });
+        await _engine.OpenAsync(Tone(length: 24000), TestContext.Current.CancellationToken);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await InState(AudioEngineState.Ended);
+
+        Assert.Equal(24000, Interlocked.Read(ref frames));
+        Assert.Equal(0f, Device.Captured().Max());
+    }
+
+    [Fact]
+    public async Task Commands_called_together_run_one_at_a_time()
+    {
+        await _engine.OpenAsync(Tone(length: 480000), TestContext.Current.CancellationToken);
+
+        var commands = Enumerable.Range(0, 20).Select(i => (i % 4) switch
+        {
+            0 => _engine.PlayAsync(TestContext.Current.CancellationToken),
+            1 => _engine.SeekAsync(TimeSpan.FromSeconds(i), TestContext.Current.CancellationToken),
+            2 => _engine.PauseAsync(TestContext.Current.CancellationToken),
+            _ => _engine.StopAsync(TestContext.Current.CancellationToken),
+        });
+        await Task.WhenAll(commands).WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+        Assert.Empty(_errors);
+        Assert.NotEqual(AudioEngineState.Faulted, _engine.State);
+    }
+
+    [Fact]
+    public async Task Disposing_releases_everything_and_later_calls_throw()
+    {
+        var made = new List<ToneDecoder>();
+        await _engine.OpenAsync(Tone(created: made.Add), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        await _engine.DisposeAsync();
+        await _engine.DisposeAsync();
+
+        Assert.True(made[0].Disposed);
+        Assert.True(Device.Disposed);
+        Assert.True(_backend.Disposed);
+        Assert.False(Device.Running);
+        Assert.Contains("Playing>Closed", Events());
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task An_event_handler_may_call_the_engine_and_one_that_throws_does_no_harm()
+    {
+        var closed = new TaskCompletionSource();
+        _engine.Ended += (_, _) => throw new InvalidOperationException("handler bug");
+        _engine.StateChanged += async (_, e) =>
+        {
+            if (e.Current == AudioEngineState.Ended)
+            {
+                await _engine.CloseAsync(TestContext.Current.CancellationToken);
+                closed.TrySetResult();
+            }
+        };
+
+        await _engine.OpenAsync(Tone(length: 12000), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        await closed.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
+    }
+
+    [Fact]
+    public async Task The_builder_needs_an_output_and_disposes_it_when_the_device_will_not_open()
+    {
+        Assert.Throws<InvalidOperationException>(() => new AudioEngineBuilder().Build());
+
+        var backend = new VirtualOutputBackend { FailOpen = true };
+        Assert.Throws<AudioBackendException>(() => new AudioEngineBuilder().UseOutput(backend).Build());
+        Assert.True(backend.Disposed);
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task The_builder_settings_reach_the_engine()
+    {
+        var backend = new VirtualOutputBackend();
+        await using var engine = new AudioEngineBuilder()
+            .UseOutput(backend)
+            .WithFormat(new AudioFormat(44100, 1))
+            .WithPeriod(256)
+            .WithRing(TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50))
+            .Build();
+
+        Assert.Equal(new AudioFormat(44100, 1), engine.Format);
+        Assert.Equal(256, backend.Device!.PeriodFrames);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AudioEngineBuilder().WithRing(TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AudioEngineBuilder().WithPeriod(1));
+    }
+
+    private sealed class FailingDecoder(AudioFormat format) : IAudioDecoder
+    {
+        private int _given;
+
+        public AudioSourceInfo Info { get; } = new("failing", format.SampleRate, format.Channels);
+
+        public long? Length => null;
+
+        public bool CanSeek => true;
+
+        public int Read(Span<float> destination)
+        {
+            var frames = Math.Min(destination.Length / format.Channels, 3000 - _given);
+            if (frames <= 0)
+                throw new InvalidOperationException("damaged");
+
+            destination[..(frames * format.Channels)].Fill(0.1f);
+            _given += frames;
+            return frames;
+        }
+
+        public void Seek(long frame) => _given = (int)frame;
+
+        public void Dispose()
+        {
+        }
+    }
+}
