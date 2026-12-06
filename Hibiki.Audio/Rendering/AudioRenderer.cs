@@ -1,3 +1,4 @@
+using Hibiki.Audio.Backends;
 using Hibiki.Audio.Buffering;
 using Hibiki.Audio.Pipeline;
 
@@ -16,7 +17,7 @@ namespace Hibiki.Audio.Rendering;
 /// the old generation has faded out and the start is known, the renderer discards what is in the ring before the
 /// start and continues from there, fading in. Generation 0 is "nothing loaded".
 /// </remarks>
-internal sealed class AudioRenderer
+internal sealed class AudioRenderer : IAudioRenderer
 {
     private readonly PcmRingBuffer _ring;
     private readonly AudioPipeline _pipeline;

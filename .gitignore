@@ -7,3 +7,4 @@ BenchmarkDotNet.Artifacts/
 .idea/
 docs/
 Hibiki.Audio.Native/build/
+Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/runtimes/

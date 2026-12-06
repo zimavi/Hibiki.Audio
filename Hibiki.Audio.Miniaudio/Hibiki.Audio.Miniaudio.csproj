@@ -2,10 +2,15 @@
   <!-- Output backend over the miniaudio wrapper. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Hibiki.Audio\Hibiki.Audio.csproj" />
     <ProjectReference Include="..\Hibiki.Audio.Native\Hibiki.Audio.Miniaudio.Native\Hibiki.Audio.Miniaudio.Native.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hibiki.Audio.IntegrationTests" />
   </ItemGroup>
 </Project>

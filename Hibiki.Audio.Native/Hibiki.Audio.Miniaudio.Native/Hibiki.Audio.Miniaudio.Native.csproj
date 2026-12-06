@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Will carry the miniaudio wrapper under runtimes/<rid>/native. Empty until it is built. -->
+  <!-- Carries the miniaudio wrapper under runtimes/<rid>/native. scripts/build-native fills that folder from the CMake
+       build (it is git-ignored); anything that references this project gets the files in its output. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="runtimes\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
