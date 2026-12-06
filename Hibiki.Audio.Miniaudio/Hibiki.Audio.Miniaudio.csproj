@@ -12,5 +12,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Hibiki.Audio.IntegrationTests" />
+    <InternalsVisibleTo Include="Hibiki.Audio.DropoutTest" />
   </ItemGroup>
 </Project>

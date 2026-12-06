@@ -5,6 +5,7 @@
   </Folder>
   <Project Path="Hibiki.Audio/Hibiki.Audio.csproj" />
   <Project Path="Hibiki.Audio.Benchmarks/Hibiki.Audio.Benchmarks.csproj" />
+  <Project Path="Hibiki.Audio.DropoutTest/Hibiki.Audio.DropoutTest.csproj" />
   <Project Path="Hibiki.Audio.FFmpeg/Hibiki.Audio.FFmpeg.csproj" />
   <Project Path="Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj" />
   <Project Path="Hibiki.Audio.Miniaudio/Hibiki.Audio.Miniaudio.csproj" />

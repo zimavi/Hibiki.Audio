@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Increment 4's go/no-go: does C# DSP in the device callback survive .NET garbage collections? Plays a synthetic
+       source through the renderer on a real device (silently by default) while other threads load the GC, and counts
+       the dropouts. Run it with dotnet run -c Release; the help option lists the settings. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio\Hibiki.Audio.csproj" />
+    <ProjectReference Include="..\Hibiki.Audio.Miniaudio\Hibiki.Audio.Miniaudio.csproj" />
+  </ItemGroup>
+</Project>
