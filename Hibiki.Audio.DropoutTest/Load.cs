@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Diagnostics.Tracing;
 
 namespace Hibiki.Audio.DropoutTest;
 
@@ -23,7 +22,7 @@ internal sealed class Load : IDisposable
     private volatile bool _stopping;
     private long _sink;
 
-    public Load(int heapMegabytes, int threads, int churnMegabytesPerSecond, int mutationsPerSecond)
+    public Load(int heapMegabytes, int threads, int churnMegabytesPerSecond, int mutationsPerSecond, bool largeObjects)
     {
         // One node and its array take about 100 bytes.
         var chunks = Math.Max(1, (int)(heapMegabytes * 1024L * 1024 / 100 / ChunkSize));
@@ -38,7 +37,7 @@ internal sealed class Load : IDisposable
         for (var t = 0; t < threads; t++)
         {
             var seed = t + 1;
-            var thread = new Thread(() => Churn(seed, churnMegabytesPerSecond, mutationsPerSecond)) { IsBackground = true, Name = $"gate load {t}" };
+            var thread = new Thread(() => Churn(seed, churnMegabytesPerSecond, mutationsPerSecond, largeObjects)) { IsBackground = true, Name = $"gate load {t}" };
             _threads.Add(thread);
             thread.Start();
         }
@@ -65,7 +64,7 @@ internal sealed class Load : IDisposable
             thread.Join();
     }
 
-    private void Churn(int seed, int megabytesPerSecond, int mutationsPerSecond)
+    private void Churn(int seed, int megabytesPerSecond, int mutationsPerSecond, bool largeObjects)
     {
         var random = new Random(seed);
         var recent = new object[64];
@@ -96,7 +95,7 @@ internal sealed class Load : IDisposable
             }
 
             // Now and then a large array, which lives on the large object heap and brings generation 2 collections.
-            if (++largeCounter % 20 == 0)
+            if (largeObjects && ++largeCounter % 20 == 0)
                 largeRing[random.Next(largeRing.Length)] = new byte[random.Next(100_000, 600_000)];
 
             _sink += recent[random.Next(recent.Length)] is byte[] kept ? kept.Length : 0;
@@ -111,61 +110,3 @@ internal sealed class Load : IDisposable
         Interlocked.Add(ref _sink, 0);
     }
 }
-
-/// <summary>How long the garbage collector suspended the application's threads each time, from the runtime's own events.</summary>
-internal sealed class PauseListener : EventListener
-{
-    private readonly object _gate = new();
-    private readonly List<double> _pausesMs = [];
-    private long _suspendedAt;
-
-    protected override void OnEventSourceCreated(EventSource source)
-    {
-        if (source.Name == "Microsoft-Windows-DotNETRuntime")
-            EnableEvents(source, EventLevel.Informational, (EventKeywords)0x1); // GC
-    }
-
-    protected override void OnEventWritten(EventWrittenEventArgs data)
-    {
-        switch (data.EventName)
-        {
-            case "GCSuspendEEBegin_V1":
-                _suspendedAt = data.TimeStamp.Ticks;
-                break;
-            case "GCRestartEEEnd_V1" when _suspendedAt != 0:
-                var milliseconds = (data.TimeStamp.Ticks - _suspendedAt) / (double)TimeSpan.TicksPerMillisecond;
-                _suspendedAt = 0;
-                lock (_gate)
-                    _pausesMs.Add(milliseconds);
-                break;
-        }
-    }
-
-    public void Reset()
-    {
-        lock (_gate)
-            _pausesMs.Clear();
-    }
-
-    public PauseSummary Summarise()
-    {
-        double[] pauses;
-        lock (_gate)
-            pauses = [.. _pausesMs];
-
-        if (pauses.Length == 0)
-            return new PauseSummary(0, 0, 0, 0, 0, 0, 0);
-
-        Array.Sort(pauses);
-        return new PauseSummary(
-            pauses.Length,
-            pauses[^1],
-            pauses[(int)(pauses.Length * 0.99)],
-            pauses[pauses.Length / 2],
-            pauses.Count(p => p > 5),
-            pauses.Count(p => p > 10),
-            pauses.Count(p => p > 20));
-    }
-}
-
-internal readonly record struct PauseSummary(int Count, double MaxMs, double P99Ms, double MedianMs, int Over5Ms, int Over10Ms, int Over20Ms);

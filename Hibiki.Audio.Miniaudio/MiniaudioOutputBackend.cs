@@ -10,12 +10,15 @@ namespace Hibiki.Audio.Miniaudio;
 /// </summary>
 public sealed unsafe class MiniaudioOutputBackend : IAudioOutputBackend
 {
-    /// <summary>Periods in the device buffer. Three is miniaudio's own default and what the dropout test uses.</summary>
-    internal const int Periods = 3;
-
     private readonly ContextHandle _context;
 
     private MiniaudioOutputBackend(ContextHandle context) => _context = context;
+
+    /// <summary>
+    /// Periods in the device buffer of devices opened from now on. Three is miniaudio's own default. Internal while the
+    /// dropout test finds out how much buffering is needed; the buffer is periods x the period size given to Open.
+    /// </summary>
+    internal int Periods { get; set; } = 3;
 
     /// <summary>Opens the platform's audio system.</summary>
     /// <exception cref="AudioBackendException">The native library is missing or does not match, or no audio system works.</exception>
@@ -61,7 +64,7 @@ public sealed unsafe class MiniaudioOutputBackend : IAudioOutputBackend
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(periodFrames);
         ObjectDisposedException.ThrowIf(_context.IsClosed, this);
 
-        return new MiniaudioOutputDevice(_context, deviceId, format, periodFrames, renderer);
+        return new MiniaudioOutputDevice(_context, deviceId, format, periodFrames, Periods, renderer);
     }
 
     /// <summary>Devices that are still open keep the audio system alive until they are disposed.</summary>

@@ -2,9 +2,7 @@
 
 A cross-platform audio engine for .NET: FFmpeg decoding, miniaudio output, and a managed DSP pipeline.
 
-**Status: early. Nothing plays yet**; the DSP pipeline exists. See [docs/STATUS.md](docs/STATUS.md),
-the [specification](docs/HibikiAudio.md), the [implementation plan](docs/implementation-plan.md) and the
-[architecture notes](docs/architecture.md).
+**Status: early. Nothing plays yet**; the DSP pipeline exists.
 
 ```
 dotnet build Hibiki.Audio.slnx

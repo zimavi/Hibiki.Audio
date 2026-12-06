@@ -17,7 +17,7 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
     private bool _disposed;
     private Exception? _renderFailure;
 
-    public MiniaudioOutputDevice(ContextHandle context, string? deviceId, AudioFormat format, int periodFrames, IAudioRenderer renderer)
+    public MiniaudioOutputDevice(ContextHandle context, string? deviceId, AudioFormat format, int periodFrames, int periods, IAudioRenderer renderer)
     {
         _context = context;
         _renderer = renderer;
@@ -39,7 +39,7 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
                     SampleRate = (uint)format.SampleRate,
                     Channels = (uint)format.Channels,
                     PeriodFrames = (uint)periodFrames,
-                    Periods = MiniaudioOutputBackend.Periods,
+                    Periods = (uint)periods,
                     DataCallback = &OnData,
                     NotifyCallback = &OnNotify,
                     User = (void*)GCHandle.ToIntPtr(_self),

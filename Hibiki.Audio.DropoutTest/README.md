@@ -43,6 +43,49 @@ must scan, so pauses grow with it (30-second runs on the owner's Windows PC, 202
 
 Whether 20,000 is realistic for Shirabe is not known; measure the real app before trusting a pass.
 
+## Result of the 10-minute run (Windows, 2026-12-06): FAIL
+
+Defaults, WASAPI on the owner's PC, twice: 2 late callbacks the first time, 1 the second, 0 ring underruns. Almost
+all of the 9,400 collections paused 3 ms (median), 6-7 ms (p99); the rest of the time was clean. The dropout both times
+was one collection about six minutes in, a **blocking generation 2 collection triggered by a large object allocation
+that paused every thread for about 1.5 s** (1,563 ms and 1,532 ms). The two runs agree, so it is not a one-off. The
+machine's memory load was 68%, so it was not memory pressure. Over the minutes before it the run had five times as many
+generation 2 collections as normal (the large object heap churn, which is mine and aggressive), and afterwards the
+rate went back down.
+
+A forced blocking, compacting collection of the 300 MB heap takes 0.7 to 1.8 s in this setup (31 late callbacks in two
+minutes at one every 3 s), so any managed code, including a callback, is lost when the runtime does one.
+
+### What causes it, from two more 10-minute runs (same machine and day)
+
+| Run | Longest pause | Gen 2 collections | Late callbacks |
+|---|---|---|---|
+| defaults (large arrays on, default latency mode), twice | 1,532 to 1,563 ms (blocking gen 2, reason "large allocation") | 74 and 78 | 2 and 1 |
+| `--no-large` (no large object heap churn) | 37 ms (a gen 1) | 9 | 1 (gap 32.9 ms) |
+| `--latency-mode sustained` (large arrays on) | 40 ms (a young collection during a background one) | 168, all background | 1 (gap 35.1 ms) |
+
+So the 1.5 s blocking collection comes from the large-array churn, and either avoiding that churn or
+`GCLatencyMode.SustainedLowLatency` removes it. What is left is the tail of ordinary young collections, which under this
+load reach 30 to 40 ms about once in ten minutes (median 3 ms, p99 6 to 7 ms) and so overrun the 32 ms device buffer by a
+few milliseconds. More device buffering would absorb them; that has not been measured yet.
+
+### How much buffering? `scripts/dropout-sweep.ps1` (same machine, 2026-12-06)
+
+The script runs the test over and over, never two at once: 12 two-minute screening runs (4, 5 and 6 periods of 512 frames
+= 43, 53, 64 ms; large arrays on and off; default GC and `SustainedLowLatency`), then, for each GC mode, a ten-minute
+validation of the smallest buffer that was clean in screening, with the harshest load (large arrays on).
+
+- All 12 screening runs were clean, so screening could not tell the sizes apart (the events are rarer than two minutes).
+  Both modes therefore picked 4 periods (42.7 ms).
+- **Default GC, 4 periods, 10 min: dropout.** The same 1.7 s blocking generation 2 collection ("large allocation") at 6:03,
+  the third time it appeared at about six minutes in. No buffer size can cover a 1.7 s pause.
+- **`SustainedLowLatency`, 4 periods, 10 min: clean.** Longest pause 38.9 ms (a young collection), longest callback gap
+  31.5 ms against the 42.7 ms buffer, 169 generation 2 collections (all background).
+
+So with this load, buffering handles the young-collection tail, and only `SustainedLowLatency` or no large-array churn
+handles the long blocking collection. A 43 ms buffer is not generous: the longest young pause seen in any run is 40 ms.
+Five or six periods were not validated for ten minutes.
+
 ## Limits
 
 - It measures the callback's deadline, not what is heard: a pass does not mean the output is free of artefacts.

@@ -20,6 +20,12 @@ const string usage = """
       --churn-mb <n>        allocation rate of each load thread in MB/s (default 100)
       --mutations <n>       old objects each load thread replaces per second; each write makes young collections
                             look through the old heap, so this is what lengthens pauses (default 20000)
+      --periods <n>         periods of 512 frames in the device buffer (default 3, so 32 ms at 48 kHz)
+      --summary-file <path> append one JSON line per measured or forced run (for scripts)
+      --label <text>        a name for the run, copied into the summary line
+      --no-large            leave out the load's large (over 85 KB, large object heap) arrays
+      --latency-mode <m>    set GCSettings.LatencyMode: batch, interactive, lowlatency or sustained (default: the
+                            runtime's own, interactive). An experiment, not a recommendation.
       --null                miniaudio's null device instead of a real one (to try the tool without sound hardware)
 
     Exit code 0: no dropouts. 1: dropouts. 2: it could not run.
@@ -35,6 +41,11 @@ var heapMegabytes = 300;
 var loadThreads = 2;
 var churn = 100;
 var mutations = 20_000;
+var largeObjects = true;
+var periods = 3;
+string? summaryFile = null;
+var label = "";
+GCLatencyMode? latencyMode = null;
 var useNull = false;
 
 try
@@ -56,6 +67,20 @@ try
             case "--load-threads": loadThreads = (int)Number(); break;
             case "--churn-mb": churn = (int)Number(); break;
             case "--mutations": mutations = (int)Number(); break;
+            case "--no-large": largeObjects = false; break;
+            case "--periods": periods = (int)Number(); break;
+            case "--summary-file": summaryFile = Value(); break;
+            case "--label": label = Value(); break;
+            case "--latency-mode":
+                latencyMode = Value().ToLowerInvariant() switch
+                {
+                    "batch" => GCLatencyMode.Batch,
+                    "interactive" => GCLatencyMode.Interactive,
+                    "lowlatency" => GCLatencyMode.LowLatency,
+                    "sustained" => GCLatencyMode.SustainedLowLatency,
+                    var other => throw new ArgumentException($"Unknown latency mode {other}."),
+                };
+                break;
             case "--null": useNull = true; break;
             case "--help" or "-h" or "-?":
                 Console.WriteLine(usage);
@@ -82,6 +107,7 @@ Console.CancelKeyPress += (_, e) =>
 try
 {
     using var backend = useNull ? MiniaudioOutputBackend.CreateNull() : MiniaudioOutputBackend.Create();
+    backend.Periods = periods;
 
     if (list)
     {
@@ -92,11 +118,14 @@ try
     }
 
     Console.WriteLine($"Runtime {Environment.Version}, {RuntimeInformationDescription()}, {Environment.ProcessorCount} logical processors");
-    Console.WriteLine($"GC: {(GCSettings.IsServerGC ? "server" : "workstation")}, latency mode {GCSettings.LatencyMode}, concurrent by default");
-    Console.WriteLine($"Building a live heap of about {heapMegabytes} MB, {loadThreads} load threads at {churn} MB/s and {mutations:N0} replaced old objects per second each ...");
+    if (latencyMode is { } mode)
+        GCSettings.LatencyMode = mode;
+
+    Console.WriteLine($"GC: {(GCSettings.IsServerGC ? "server" : "workstation")}, latency mode {GCSettings.LatencyMode}{(latencyMode is null ? " (the runtime's default)" : " (set by --latency-mode)")}");
+    Console.WriteLine($"Building a live heap of about {heapMegabytes} MB, {loadThreads} load threads at {churn} MB/s and {mutations:N0} replaced old objects per second each, large arrays {(largeObjects ? "on" : "off")} ...");
 
     var building = Stopwatch.StartNew();
-    using var load = new Load(heapMegabytes, loadThreads, churn, mutations);
+    using var load = new Load(heapMegabytes, loadThreads, churn, mutations, largeObjects);
     Console.WriteLine($"  {load.LiveNodes:N0} live nodes in {building.Elapsed.TotalSeconds:F1} s, managed heap now {GC.GetTotalMemory(false) / 1024 / 1024} MB");
 
     using var pauses = new PauseListener();
@@ -178,11 +207,54 @@ try
                           $"total pause {(GC.GetTotalPauseDuration() - pauseBefore).TotalMilliseconds:F0} ms");
         Console.WriteLine($"  Pauses seen by the runtime: {pauseSummary.Count} suspensions, median {pauseSummary.MedianMs:F2} ms, p99 {pauseSummary.P99Ms:F2} ms, " +
                           $"max {pauseSummary.MaxMs:F2} ms; over 5 ms: {pauseSummary.Over5Ms}, over 10 ms: {pauseSummary.Over10Ms}, over 20 ms: {pauseSummary.Over20Ms}");
+        var slow = pauses.Longer(10);
+        if (slow.Length > 0)
+        {
+            Console.WriteLine("  Pauses over 10 ms (time, length, generation, type 0 blocking/1 background/2 foreground, reason, CPU time the process used meanwhile, machine memory load):");
+            foreach (var pause in slow.Take(30))
+                Console.WriteLine($"    {pause.At:mm\\:ss\\.f}  {pause.Milliseconds,8:F1} ms  gen{pause.Generation}  type {pause.Type}  reason {pause.Reason}  cpu {pause.CpuMilliseconds,8:F0} ms  memory {pause.MemoryLoadPercent}%  {(pause.Compacted ? "compacted" : "")}");
+        }
+
         if (failure is not null)
             Console.WriteLine($"  The renderer threw: {failure}");
 
         _ = rig.AnalysisLevel;
-        return final.LateCallbacks == 0 && underruns == 0 && failure is null && !interrupted;
+        var passed = final.LateCallbacks == 0 && underruns == 0 && failure is null && !interrupted;
+
+        if (summaryFile is not null)
+        {
+            var line = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                label,
+                phase = forced is null ? "measured" : "forced",
+                device = device.Name,
+                audioSystem = device.AudioSystem,
+                periods = device.Periods,
+                periodFrames = device.PeriodFrames,
+                bufferMs = Math.Round(final.BufferDuration.TotalMilliseconds, 1),
+                largeObjects,
+                latencyMode = GCSettings.LatencyMode.ToString(),
+                minutes = Math.Round(clock.Elapsed.TotalMinutes, 2),
+                interrupted,
+                callbacks = final.Callbacks,
+                lateCallbacks = final.LateCallbacks,
+                ringUnderruns = underruns,
+                longestGapMs = Math.Round(final.LongestGap.TotalMilliseconds, 1),
+                longestCallbackMs = Math.Round(final.LongestCallback.TotalMilliseconds, 1),
+                gen0 = GC.CollectionCount(0) - gc0,
+                gen1 = GC.CollectionCount(1) - gc1,
+                gen2 = GC.CollectionCount(2) - gc2,
+                pauseMedianMs = Math.Round(pauseSummary.MedianMs, 2),
+                pauseP99Ms = Math.Round(pauseSummary.P99Ms, 2),
+                pauseMaxMs = Math.Round(pauseSummary.MaxMs, 2),
+                pausesOver10Ms = pauseSummary.Over10Ms,
+                pausesOver20Ms = pauseSummary.Over20Ms,
+                passed,
+            });
+            File.AppendAllText(summaryFile, line + Environment.NewLine);
+        }
+
+        return passed;
     }
 }
 catch (AudioBackendException exception)
