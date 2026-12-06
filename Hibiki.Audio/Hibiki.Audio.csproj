@@ -3,4 +3,8 @@
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hibiki.Audio.Tests" />
+  </ItemGroup>
 </Project>
