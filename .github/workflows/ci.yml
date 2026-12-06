@@ -1,6 +1,6 @@
 name: CI
 
-# Builds and runs the unit tests. The integration tests join once there are native backends.
+# Builds and runs the unit tests and the native tests. The managed integration tests join once the backends are wired up.
 on:
   push:
     branches: [ master ]
@@ -34,3 +34,21 @@ jobs:
       - run: dotnet build Hibiki.Audio.slnx -c Release
 
       - run: dotnet test --project Hibiki.Audio.Tests/Hibiki.Audio.Tests.csproj -c Release --no-build
+
+  # The C wrappers, built with the platform's own compiler. Tests use miniaudio's null device: no sound hardware.
+  native:
+    name: native ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-22.04, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: cmake -S Hibiki.Audio.Native -B build -DCMAKE_BUILD_TYPE=Release
+
+      - run: cmake --build build --config Release
+
+      - run: ctest --test-dir build -C Release --output-on-failure
