@@ -41,8 +41,7 @@ internal sealed class AudioRenderer
     private int _drainLeft;
     private bool _ended;
     private int _fadePosition; // 0 silent .. _fadeFrames full
-    private int _fadeHold; // frames of the new generation's delay still to pass before the fade-in starts
-    private bool _fadeInPending;
+    private int _fadeHold; // frames of the safety stage's old content still to leave before a fade-in can start
 
     private int _positionVersion;
     private long _positionGeneration;
@@ -211,7 +210,6 @@ internal sealed class AudioRenderer
         _discontinuity = true;
         _draining = false;
         _ended = false;
-        _fadeInPending = true;
         return true;
     }
 
@@ -241,13 +239,10 @@ internal sealed class AudioRenderer
             if (_buffering && Ready(end))
             {
                 _buffering = false;
-                if (_fadeInPending)
-                {
-                    // The fade-in belongs to the audio, which leaves the safety stage after its delay.
-                    _fadeInPending = false;
-                    _fadePosition = 0;
-                    _fadeHold = _safety.LatencyFrames;
-                }
+
+                // The fade-in belongs to the audio, which leaves the safety stage after its delay. Until then the
+                // output carries on fading out whatever the delay still holds.
+                _fadeHold = _safety.LatencyFrames;
             }
 
             if (!_buffering)
@@ -288,8 +283,12 @@ internal sealed class AudioRenderer
         if (ranDry)
             _discontinuity = true;
 
+        // The silence that follows audio is where it fades out: the delay still holds its last 5 ms, which leave over
+        // the next 5 ms. A stream's own end is not faded.
+        var fadeOutFrom = ranDry ? real : _buffering ? 0 : frames;
+
         _safety.Process(block);
-        Fade(block, wanted);
+        Fade(block, wanted, fadeOutFrom);
 
         if (_draining && _drainLeft <= 0)
         {
@@ -300,27 +299,25 @@ internal sealed class AudioRenderer
     }
 
     /// <summary>Moves the fade one step per frame towards what is wanted and applies it.</summary>
-    private void Fade(Span<float> block, bool wanted)
+    /// <param name="fadeOutFrom">The frame (not sample) from which the fade goes down whatever <paramref name="wanted"/> says.</param>
+    private void Fade(Span<float> block, bool wanted, int fadeOutFrom)
     {
-        if (wanted && _fadePosition == _fadeFrames && _fadeHold == 0)
+        var channels = _format.Channels;
+        var frames = block.Length / channels;
+        if (wanted && fadeOutFrom >= frames && _fadePosition == _fadeFrames && _fadeHold == 0)
             return;
 
-        var channels = _format.Channels;
-        for (var offset = 0; offset < block.Length; offset += channels)
+        for (var frame = 0; frame < frames; frame++)
         {
-            float gain;
+            // While the hold lasts the delay's old content leaves, so the fade can only go down.
+            var up = wanted && frame < fadeOutFrom && _fadeHold == 0;
             if (_fadeHold > 0)
-            {
                 _fadeHold--;
-                gain = 0;
-            }
-            else
-            {
-                _fadePosition = wanted ? Math.Min(_fadeFrames, _fadePosition + 1) : Math.Max(0, _fadePosition - 1);
-                gain = (float)_fadePosition / _fadeFrames;
-            }
 
-            foreach (ref var sample in block.Slice(offset, channels))
+            _fadePosition = up ? Math.Min(_fadeFrames, _fadePosition + 1) : Math.Max(0, _fadePosition - 1);
+            var gain = (float)_fadePosition / _fadeFrames;
+
+            foreach (ref var sample in block.Slice(frame * channels, channels))
                 sample *= gain;
         }
     }

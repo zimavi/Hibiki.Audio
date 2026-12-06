@@ -179,8 +179,9 @@ public class AudioRendererTests
 
         var dry = Pull(1000);
 
-        Assert.Equal(Faded(0, 300), dry[Latency..(Latency + 300)]);
-        Assert.All(dry[(Latency + 300)..], x => Assert.Equal(0, x)); // the tail comes out of the safety stage, then silence
+        // The fade-in is still going when the audio runs out at 300 (the output is 240 behind), and the fade-out takes over.
+        Assert.Equal(Faded(0, 60), dry[Latency..(Latency + 60)]);
+        Assert.All(dry[(Latency + 60 + 60)..], x => Assert.Equal(0, x)); // 60 frames down from 60, then silence
         Assert.Equal(1, _renderer.UnderrunEvents);
         Assert.Equal(700, _renderer.UnderrunFrames);
         Assert.Equal(300L, _renderer.Position.Frame);
@@ -199,7 +200,53 @@ public class AudioRendererTests
         Assert.Equal([(512, true), (488, false)], seen[^2..]);
         Assert.Equal(300L + 1000, _renderer.Position.Frame);
         Assert.Equal(Silence(Latency), resumed[..Latency]);
-        Assert.Equal(Plain(300, 1000 - Latency), resumed[Latency..]); // no fade at the edges of an underrun
+        Assert.Equal(Faded(300, Ramp), resumed[Latency..(Latency + Ramp)]);
+        Assert.Equal(Plain(300 + Ramp, 1000 - Latency - Ramp), resumed[(Latency + Ramp)..]);
+    }
+
+    [Fact]
+    public void The_edges_of_an_underrun_fade_over_the_last_and_the_first_five_milliseconds_without_a_jump()
+    {
+        _renderer.BeginGeneration(1);
+        _renderer.PublishStart(1, 0, 0);
+        WriteConstant(2000, 0.5f);
+        _renderer.Playing = true;
+
+        var output = new List<float>(Pull(3000)); // the ring is empty from frame 2000, the audio leaves 240 later
+        WriteConstant(Prefill, 0.5f);
+        WriteConstant(2000, 0.5f);
+        output.AddRange(Pull(1000));
+
+        var largestStep = output.Zip(output.Skip(1), (a, b) => Math.Abs(b - a)).Max();
+        Assert.True(largestStep <= 0.5f / Ramp * 1.001f, largestStep.ToString());
+        Assert.Equal(1, _renderer.UnderrunEvents);
+
+        // The last 240 frames fade out exactly as the tail leaves, then silence, then 240 silent frames of
+        // delay and a fade-in.
+        Assert.Equal(0.5f, output[2000 - 1]);
+        Assert.Equal(Enumerable.Range(0, Ramp).Select(j => 0.5f * ((float)(Ramp - 1 - j) / Ramp)), output.Skip(2000).Take(Ramp));
+        Assert.All(output.Skip(2000 + Ramp).Take(3000 - 2000 - Ramp), x => Assert.Equal(0, x));
+        var resumed = output.Skip(3000).ToArray();
+        Assert.Equal(Silence(Latency), resumed[..Latency]);
+        Assert.Equal(Enumerable.Range(0, Ramp).Select(j => 0.5f * ((float)(j + 1) / Ramp)), resumed[Latency..(Latency + Ramp)]);
+        Assert.Equal(0.5f, resumed[^1]);
+    }
+
+    [Fact]
+    public void A_gap_shorter_than_the_delay_still_fades_out_the_tail_and_fades_in_the_new_audio()
+    {
+        _renderer.BeginGeneration(1);
+        _renderer.PublishStart(1, 0, 0);
+        WriteConstant(2000, 0.5f);
+        _renderer.Playing = true;
+        var output = new List<float>(Pull(2000 + 50)); // 50 frames into the silence, the tail is still leaving
+
+        WriteConstant(Prefill + 2000, 0.5f);
+        output.AddRange(Pull(1500));
+
+        var largestStep = output.Zip(output.Skip(1), (a, b) => Math.Abs(b - a)).Max();
+        Assert.True(largestStep <= 0.5f / Ramp * 1.001f, largestStep.ToString());
+        Assert.Equal(0.5f, output[^1]);
     }
 
     [Fact]
@@ -419,6 +466,9 @@ public class AudioRendererTests
             _renderer.PublishEnd(1, _ring.WritePosition);
         }, cancellation);
 
+        // Fades change what is heard but not what the pipeline is given, so a tap sees every frame exactly once.
+        var tapped = new List<float>();
+        _pipeline.RegisterTap(AudioPipelineStage.Input, (ReadOnlySpan<float> s, in AudioProcessingContext _) => tapped.AddRange(s));
         var heard = new List<float>();
         var random = new Random(4);
         while (_renderer.EndedGeneration != 1)
@@ -426,13 +476,13 @@ public class AudioRendererTests
             cancellation.ThrowIfCancellationRequested();
             var block = new float[random.Next(1, 1500)];
             _renderer.Render(block);
-            heard.AddRange(block.Where(x => x != 0));
+            heard.AddRange(block);
         }
 
         await decoder;
 
-        // The fade-in covers the first frames, wherever an underrun falls in it.
-        Assert.Equal(Plain(Ramp, total - Ramp), heard.Skip(Ramp));
-        Assert.Equal(total, heard.Count);
+        Assert.Equal(Plain(0, total), tapped);
+        Assert.All(heard, x => Assert.InRange(x, 0, 1));
+        Assert.Contains(heard, x => x > 0);
     }
 }
