@@ -28,6 +28,7 @@ internal sealed class PauseListener : EventListener
     private readonly object _gate = new();
     private readonly List<double> _pausesMs = [];
     private readonly List<PauseRecord> _records = [];
+    private readonly Dictionary<int, (int Count, double MaxMs, double TotalMs)> _byReason = [];
     private readonly Process _process = Process.GetCurrentProcess();
     private long _origin = Stopwatch.GetTimestamp();
     private long _suspendedAt;
@@ -67,6 +68,8 @@ internal sealed class PauseListener : EventListener
                 lock (_gate)
                 {
                     _pausesMs.Add(milliseconds);
+                    _byReason.TryGetValue(_reason, out var seen);
+                    _byReason[_reason] = (seen.Count + 1, Math.Max(seen.MaxMs, milliseconds), seen.TotalMs + milliseconds);
                     if (milliseconds > RecordedAboveMilliseconds)
                         _records.Add(new PauseRecord(at, milliseconds, _generation, _type, _reason, cpu, load, info.Compacted));
                 }
@@ -81,6 +84,7 @@ internal sealed class PauseListener : EventListener
         {
             _pausesMs.Clear();
             _records.Clear();
+            _byReason.Clear();
             _origin = Stopwatch.GetTimestamp();
         }
     }
@@ -105,6 +109,35 @@ internal sealed class PauseListener : EventListener
             pauses.Count(p => p > 20));
     }
 
+    /// <summary>Every pause grouped by the reason the collection started, the biggest total first.</summary>
+    public ReasonSummary[] ByReason()
+    {
+        lock (_gate)
+            return [.. _byReason
+                .Select(pair => new ReasonSummary(pair.Key, ReasonName(pair.Key), pair.Value.Count, pair.Value.MaxMs, pair.Value.TotalMs))
+                .OrderByDescending(r => r.TotalMs)];
+    }
+
+    /// <summary>The runtime's <c>GCReason</c> numbers.</summary>
+    public static string ReasonName(int reason) => reason switch
+    {
+        0 => "AllocSmall",
+        1 => "Induced",
+        2 => "LowMemory",
+        3 => "Empty",
+        4 => "AllocLarge",
+        5 => "OutOfSpaceSOH",
+        6 => "OutOfSpaceLOH",
+        7 => "InducedNotForced",
+        8 => "Internal",
+        9 => "InducedLowMemory",
+        10 => "InducedCompacting",
+        11 => "LowMemoryHost",
+        12 => "PMFullGC",
+        13 => "LowMemoryHostBlocking",
+        _ => $"Reason{reason}",
+    };
+
     /// <summary>The pauses longer than <paramref name="aboveMilliseconds"/>, in the order they happened.</summary>
     public PauseRecord[] Longer(double aboveMilliseconds)
     {
@@ -118,5 +151,7 @@ internal sealed class PauseListener : EventListener
         return index >= 0 && data.Payload?[index] is { } value ? Convert.ToInt32(value) : -1;
     }
 }
+
+internal readonly record struct ReasonSummary(int Reason, string Name, int Count, double MaxMs, double TotalMs);
 
 internal readonly record struct PauseSummary(int Count, double MaxMs, double P99Ms, double MedianMs, int Over5Ms, int Over10Ms, int Over20Ms);

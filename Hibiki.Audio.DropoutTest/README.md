@@ -87,6 +87,34 @@ So with this load, buffering handles the young-collection tail, and only `Sustai
 handles the long blocking collection. A 43 ms buffer is not generous: the longest young pause seen in any run is 40 ms.
 Five or six periods were not validated for ten minutes.
 
+### Workstation or Server GC, managed or native ring: `scripts/gc-compare.ps1` (same machine, 2026-12-06)
+
+Four ten-minute runs, one after another, 6 periods (64 ms), large arrays on, 20 logical processors. Server GC is chosen
+the way a host would, with `DOTNET_gcServer=1`; the tool never sets it. `--native-buffers` keeps the ring's samples in
+`NativeMemory` instead of a `float[]`. Each configuration ran once.
+
+| Run | Late callbacks | Longest pause | p99 pause | Pauses over 10 ms | Total pause | Collections 0/1/2 | Peak heap | Peak committed | Peak fragmented | LOH (free inside) | Gen 2 (free inside) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Workstation, managed | 1 | 1,599 ms | 6.8 ms | 5 | 33.0 s | 9383/2415/76 | 2,548 MB | 2,592 MB | 926 MB | 757 MB (60) | 1,805 MB (884) |
+| Workstation, native | 1 | 1,559 ms | 6.5 ms | 7 | 32.5 s | 9407/2420/74 | 2,559 MB | 2,609 MB | 917 MB | 755 MB (65) | 1,815 MB (875) |
+| Server, managed | 1 | 1,963 ms | 18.0 ms | 432 | 15.3 s | 1520/426/69 | 3,016 MB | 3,147 MB | 1,552 MB | 515 MB (186) | 2,527 MB (1,518) |
+| Server, native | 1 | 143 ms | 23.1 ms | 391 | 10.0 s | 925/277/69 | 2,998 MB | 3,127 MB | 1,554 MB | 512 MB (181) | 2,514 MB (1,516) |
+
+- **Every run had a dropout.** In three of them it was a single blocking generation 2 collection, reason "large
+  allocation" (the load's large-array churn): 1.60 s, 1.56 s and 1.96 s, at 5:57 and 5:54 under Workstation GC (the same
+  event as before, now reproduced a fifth and sixth time). The Server and native run had no such collection, and its one
+  dropout was a single 143 ms young collection (longest gap 133 ms against 64 ms). With one run each, whether Server GC
+  avoids the long collection or that run was lucky is not known.
+- **Native against managed ring: no measurable difference** in either GC mode: the same pauses, collection counts,
+  reasons, large object heap size and fragmentation. As expected: the ring is one 192 KB array of floats, which the
+  collector never scans, so it contributes about 0.2 MB to heaps of 2.5 to 3 GB.
+- **Server against Workstation GC:** 6 times fewer young collections and a third to a half of the total pause, but each
+  pause is longer: 391 to 432 pauses over 10 ms against 5 to 7, and p99 18 to 23 ms against 6.5 ms. It also used about
+  450 MB more memory and about 600 MB more fragmentation (generation 2 had 60% free space inside against 49%).
+  Server GC is the opposite trade to what a callback wants: fewer, longer pauses.
+- The managed heap grew to 2.5 to 3 GB against a 300 MB live heap, with generation 2 about half free: that is the
+  load's mutation and churn, and it is where the fragmentation numbers come from, not Hibiki's buffers.
+
 ## Limits
 
 - It measures the callback's deadline, not what is heard: a pass does not mean the output is free of artefacts.
