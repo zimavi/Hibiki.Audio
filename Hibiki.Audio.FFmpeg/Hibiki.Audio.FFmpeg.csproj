@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Decoding backend over the FFmpeg wrapper. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio\Hibiki.Audio.csproj" />
+    <ProjectReference Include="..\Hibiki.Audio.Native\Hibiki.Audio.FFmpeg.Native\Hibiki.Audio.FFmpeg.Native.csproj" />
+  </ItemGroup>
+</Project>

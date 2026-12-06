@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio.FFmpeg\Hibiki.Audio.FFmpeg.csproj" />
+    <ProjectReference Include="..\Hibiki.Audio.Miniaudio\Hibiki.Audio.Miniaudio.csproj" />
+  </ItemGroup>
+</Project>

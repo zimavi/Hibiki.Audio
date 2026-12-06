@@ -1,0 +1,13 @@
+<Project>
+  <!-- version.txt (one line, SemVer) is the one place the managed packages' version lives. -->
+  <PropertyGroup>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)version.txt').Trim())</Version>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Packages opt in when packaging is set up. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>
