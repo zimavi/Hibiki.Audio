@@ -1,0 +1,83 @@
+using Hibiki.Audio.Backends;
+
+namespace Hibiki.Audio;
+
+public enum AudioSourceKind
+{
+    File = 1,
+    Stream = 2,
+
+    /// <summary>The source brings its own decoder, for generated audio or formats the backend does not know.</summary>
+    Decoder = 3,
+}
+
+/// <summary>
+/// What the engine plays: a file, a managed stream, or a decoder of your own. Describes the source and opens nothing;
+/// a file source can be opened as often as you like, a stream source once.
+/// </summary>
+public sealed class AudioSource
+{
+    private readonly Func<AudioFormat, IAudioDecoder>? _createDecoder;
+
+    private AudioSource(AudioSourceKind kind, string? path, Stream? stream, bool leaveOpen, Func<AudioFormat, IAudioDecoder>? createDecoder)
+    {
+        Kind = kind;
+        Path = path;
+        Stream = stream;
+        LeaveOpen = leaveOpen;
+        _createDecoder = createDecoder;
+    }
+
+    public AudioSourceKind Kind { get; }
+
+    /// <summary>The file's path, for <see cref="AudioSourceKind.File"/>.</summary>
+    public string? Path { get; }
+
+    /// <summary>The stream, for <see cref="AudioSourceKind.Stream"/>.</summary>
+    public Stream? Stream { get; }
+
+    /// <summary>Whether the stream is left open when the decoder is disposed.</summary>
+    public bool LeaveOpen { get; }
+
+    /// <summary>A file on disk. Whether it exists and is audio shows when it is opened.</summary>
+    public static AudioSource FromFile(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        return new AudioSource(AudioSourceKind.File, path, null, false, null);
+    }
+
+    /// <summary>
+    /// A readable stream, seekable or not (a source that cannot seek cannot be sought in). It is read on the engine's
+    /// decoder thread, not the thread that opened it.
+    /// </summary>
+    public static AudioSource FromStream(Stream stream, bool leaveOpen = false)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (!stream.CanRead)
+            throw new ArgumentException("The stream cannot be read.", nameof(stream));
+
+        return new AudioSource(AudioSourceKind.Stream, null, stream, leaveOpen, null);
+    }
+
+    /// <summary>
+    /// Your own decoder. <paramref name="createDecoder"/> gets the engine's format and returns a decoder that delivers
+    /// exactly that format; the engine disposes it. It is called on the engine's decoder thread each time the source
+    /// is opened.
+    /// </summary>
+    public static AudioSource FromDecoder(Func<AudioFormat, IAudioDecoder> createDecoder)
+    {
+        ArgumentNullException.ThrowIfNull(createDecoder);
+        return new AudioSource(AudioSourceKind.Decoder, null, null, false, createDecoder);
+    }
+
+    /// <summary>Opens a custom source, or a file or stream through <paramref name="backend"/>.</summary>
+    internal IAudioDecoder Open(IAudioDecoderBackend? backend, AudioFormat format)
+    {
+        if (_createDecoder is not null)
+            return _createDecoder(format);
+
+        return backend is null
+            ? throw new InvalidOperationException("Files and streams need a decoder backend; the engine was built without one.")
+            : backend.Open(this, format);
+    }
+}
