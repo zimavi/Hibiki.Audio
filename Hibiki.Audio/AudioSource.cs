@@ -18,6 +18,7 @@ public enum AudioSourceKind
 public sealed class AudioSource
 {
     private readonly Func<AudioFormat, IAudioDecoder>? _createDecoder;
+    private int _streamTaken;
 
     private AudioSource(AudioSourceKind kind, string? path, Stream? stream, bool leaveOpen, Func<AudioFormat, IAudioDecoder>? createDecoder)
     {
@@ -47,8 +48,9 @@ public sealed class AudioSource
     }
 
     /// <summary>
-    /// A readable stream, seekable or not (a source that cannot seek cannot be sought in). It is read on the engine's
-    /// decoder thread, not the thread that opened it.
+    /// A readable stream, seekable or not (a source that cannot seek cannot be sought in), read from where it is now.
+    /// It is read on the engine's decoder thread, not the thread that opened it. Unless <paramref name="leaveOpen"/>,
+    /// the engine disposes it when done with it, and also when <see cref="AudioEngine.OpenAsync"/> fails.
     /// </summary>
     public static AudioSource FromStream(Stream stream, bool leaveOpen = false)
     {
@@ -76,8 +78,19 @@ public sealed class AudioSource
         if (_createDecoder is not null)
             return _createDecoder(format);
 
-        return backend is null
-            ? throw new InvalidOperationException("Files and streams need a decoder backend; the engine was built without one.")
-            : backend.Open(this, format);
+        if (backend is null)
+            throw new InvalidOperationException("Files and streams need a decoder backend; the engine was built without one.");
+
+        if (Stream is not null && Interlocked.Exchange(ref _streamTaken, 1) != 0)
+            throw new InvalidOperationException("This stream source has been opened already; make a new one.");
+
+        return backend.Open(this, format);
+    }
+
+    /// <summary>For an open that failed: a stream not to be left open goes with it.</summary>
+    internal void Discard()
+    {
+        if (!LeaveOpen)
+            Stream?.Dispose();
     }
 }

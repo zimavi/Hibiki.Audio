@@ -59,6 +59,31 @@ public class AudioSourceTests
     }
 
     [Fact]
+    public void A_stream_source_is_opened_once()
+    {
+        var source = AudioSource.FromStream(new MemoryStream(), leaveOpen: true);
+        var backend = new RecordingBackend();
+
+        source.Open(backend, TestAudio.Stereo).Dispose();
+
+        Assert.Throws<InvalidOperationException>(() => source.Open(backend, TestAudio.Stereo));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_stream_that_does_not_open_is_disposed_unless_left_open(bool leaveOpen)
+    {
+        await using var engine = new AudioEngineBuilder().UseOutput(new VirtualOutputBackend()).Build(); // no decoder
+        var stream = new MemoryStream();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => engine.OpenAsync(AudioSource.FromStream(stream, leaveOpen), TestContext.Current.CancellationToken));
+
+        Assert.Equal(leaveOpen, stream.CanRead);
+    }
+
+    [Fact]
     public void A_custom_source_creates_its_decoder_with_the_engine_format_and_skips_the_backend()
     {
         AudioFormat? asked = null;

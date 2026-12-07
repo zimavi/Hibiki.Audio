@@ -8,11 +8,13 @@ internal sealed unsafe class FFmpegDecoder : IAudioDecoder
 {
     private readonly DecoderHandle _handle;
     private readonly int _channels;
+    private readonly StreamInput? _stream;
 
-    public FFmpegDecoder(DecoderHandle handle, int channels)
+    public FFmpegDecoder(DecoderHandle handle, int channels, StreamInput? stream = null)
     {
         _handle = handle;
         _channels = channels;
+        _stream = stream;
 
         NativeMethods.GetInfo(handle, out var info);
         var codec = new ReadOnlySpan<byte>(info.Codec, NativeMethods.CodecCapacity);
@@ -54,8 +56,13 @@ internal sealed unsafe class FFmpegDecoder : IAudioDecoder
             throw Failure("seek", result);
     }
 
-    public void Dispose() => _handle.Dispose();
+    public void Dispose()
+    {
+        // The native side first: it reads through the stream's handle.
+        _handle.Dispose();
+        _stream?.Close();
+    }
 
-    private static IOException Failure(string action, int result) =>
-        new($"Could not {action}: {NativeMethods.ErrorMessage(result)} (FFmpeg {result}).");
+    private IOException Failure(string action, int result) =>
+        new($"Could not {action}: {NativeMethods.ErrorMessage(result)} (FFmpeg {result}).", _stream?.Failure);
 }

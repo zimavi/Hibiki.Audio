@@ -25,7 +25,7 @@ extern "C" {
 #endif
 
 /* Changes whenever anything below changes incompatibly. The managed side refuses a library that disagrees. */
-#define HBK_FF_ABI_VERSION 1
+#define HBK_FF_ABI_VERSION 2
 
 #define HBK_FF_CODEC_CAPACITY 32
 
@@ -52,6 +52,22 @@ HBK_FF_API void hbk_ff_error_string(int32_t result, char* buffer, int32_t capaci
 /* Opens the first-choice audio stream of a local file. Conversion to the output rate and channels follows FFmpeg's
    defaults, except that mono goes to both sides of stereo at full level. */
 HBK_FF_API int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out);
+
+/* A stream the caller reads for the decoder. The functions are called only from within hbk_ff_open_stream, hbk_ff_read
+   and hbk_ff_seek, on the thread that calls those. Positions count from where the audio begins. */
+typedef struct hbk_ff_stream {
+    void* opaque;
+    /* Up to capacity bytes: returns their number, 0 at the end, negative on failure. */
+    int32_t (*read)(void* opaque, uint8_t* buffer, int32_t capacity);
+    /* Returns 0, or negative on failure. NULL for a stream that cannot seek. */
+    int32_t (*seek)(void* opaque, int64_t position);
+    int64_t length; /* in bytes, -1 unknown */
+} hbk_ff_stream;
+
+/* As hbk_ff_open_file, over a stream. The struct is copied; what opaque points to must live until the decoder is closed.
+   A stream that cannot seek gives a decoder that cannot either. */
+HBK_FF_API int32_t hbk_ff_open_stream(const hbk_ff_stream* stream, int32_t sample_rate, int32_t channels,
+                                      hbk_ff_decoder** out);
 
 HBK_FF_API void hbk_ff_get_info(const hbk_ff_decoder* decoder, hbk_ff_info* info);
 

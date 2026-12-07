@@ -45,7 +45,8 @@ public interface IAudioDecoderBackend
 {
     /// <summary>
     /// Opens a file or stream source (a custom source brings its own decoder and does not come here). A stream is read
-    /// from where it is, and the decoder disposes it with itself unless the source was made with leaveOpen.
+    /// from where it is, and the decoder disposes it with itself unless the source was made with leaveOpen. If this
+    /// throws, the stream is not the decoder's: the engine disposes it.
     /// </summary>
     /// <param name="format">What <see cref="IAudioDecoder.Read"/> must deliver.</param>
     /// <exception cref="AudioBackendException">The backend itself is not usable, for instance its native library is missing.</exception>

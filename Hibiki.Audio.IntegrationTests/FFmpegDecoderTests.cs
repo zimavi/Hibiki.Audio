@@ -86,7 +86,7 @@ public sealed class FFmpegDecoderTests : IDisposable
 
         Assert.Equal(missing, Assert.Throws<FileNotFoundException>(() => backend.Open(AudioSource.FromFile(missing), Stereo)).FileName);
         Assert.Contains("garbage.wav", Assert.Throws<IOException>(() => backend.Open(AudioSource.FromFile(garbage), Stereo)).Message);
-        Assert.Throws<NotSupportedException>(() => backend.Open(AudioSource.FromStream(new MemoryStream()), Stereo));
+        Assert.Throws<IOException>(() => backend.Open(AudioSource.FromStream(new MemoryStream()), Stereo));
     }
 
     [Fact]

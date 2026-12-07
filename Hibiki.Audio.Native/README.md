@@ -38,6 +38,9 @@ The wrapper converts to float32 at the rate and channel count asked for, with FF
 (peaks over full scale are left for the engine's limiter), except that mono goes to both sides of stereo at full level.
 Damaged packets are skipped; 50 in a row, or an I/O error, is a failure. In WavPack the wrapper looks for the next block
 itself, which FFmpeg does not.
+Known and left as it is, so as not to patch FFmpeg: a cut-off Musepack (SV8) file plays nothing. `mpc8_handle_chunk` in
+`libavformat/mpc8.c` returns without going back when the seek table, at the end of the file, cannot be read, which leaves
+the reader past the end.
 
 A seek opens the file again, starts decoding at least half a second early and drops what precedes the target, because
 FFmpeg's own seek within a file already read gives wrong audio in some formats. WMA loses its first 2048 samples and raw
@@ -45,6 +48,9 @@ AAC (`.aac`) starts with the encoder's 1024 added ones, so their positions are s
 An MP3 without a Xing or VBRI header, raw AAC and Musepack are read through when opened, without decoding, to find
 their length: FFmpeg guesses the first two from the bit rate and rounds Musepack down to packets of 1.7 s. Its seek
 fails in Musepack too, so seeking there skips packets instead.
+A stream is read through two callbacks (`hbk_ff_stream`); a seek takes it back to where it began and opens it again, as
+with a file. One that cannot seek gives its size as 0 (unknown), without which FFmpeg's MP3 reader leaves the encoder's
+padding in, and fails to open if it yields no audio at all (MP4 with the index at the end, Musepack).
 DSD is reported at its one-bit rate (2822400 Hz for DSD64) and played converted to PCM.
 
 - Audio only: demuxers and decoders for WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE, WavPack,

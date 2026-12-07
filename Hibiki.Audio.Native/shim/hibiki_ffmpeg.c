@@ -10,17 +10,20 @@
 #include <string.h>
 
 #define HBK_MAX_BAD_PACKETS 50
+#define HBK_IO_BUFFER 32768
 
-/* The opened file: replaced as a whole when decoding has to start over. */
+/* The opened source: replaced as a whole when decoding has to start over. */
 typedef struct hbk_input {
     AVFormatContext* format;
     AVCodecContext* codec;
+    AVIOContext* io;        /* ours, over a stream; NULL for a file */
     int stream;
 } hbk_input;
 
 struct hbk_ff_decoder {
     hbk_input input;
-    char* url;
+    char* url;              /* NULL for a stream */
+    hbk_ff_stream source;
     AVPacket* packet;
     AVFrame* frame;
     hbk_ff_info info;
@@ -125,15 +128,91 @@ static void hbk_close_input(hbk_input* input)
 {
     avcodec_free_context(&input->codec);
     avformat_close_input(&input->format);
+    if (input->io != NULL) {
+        av_freep(&input->io->buffer); /* not necessarily the one it was made with */
+        avio_context_free(&input->io);
+    }
+}
+
+static int hbk_io_read(void* opaque, uint8_t* buffer, int size)
+{
+    const hbk_ff_stream* source = opaque;
+    const int32_t read = source->read(source->opaque, buffer, size);
+    if (read == 0) {
+        return AVERROR_EOF;
+    }
+    return read > 0 && read <= size ? read : AVERROR(EIO);
+}
+
+static int64_t hbk_io_seek(void* opaque, int64_t offset, int whence)
+{
+    const hbk_ff_stream* source = opaque;
+
+    whence &= ~AVSEEK_FORCE;
+    if (source->seek == NULL) {
+        /* Only to say the size is unknown. With no answer at all, FFmpeg's MP3 reader takes it for enormous, decides
+           that files have been joined together, and leaves the encoder's padding in. */
+        return whence == AVSEEK_SIZE ? 0 : AVERROR(ENOSYS);
+    }
+    if (whence == AVSEEK_SIZE || whence == SEEK_END) {
+        if (source->length < 0) {
+            return AVERROR(ENOSYS);
+        }
+        if (whence == AVSEEK_SIZE) {
+            return source->length;
+        }
+        offset += source->length;
+    } else if (whence != SEEK_SET) {
+        return AVERROR(EINVAL); /* avio_seek turns SEEK_CUR into SEEK_SET itself */
+    }
+    if (offset < 0) {
+        return AVERROR(EINVAL);
+    }
+    return source->seek(source->opaque, offset) < 0 ? AVERROR(EIO) : offset;
+}
+
+/* Gives the input its own reader over the stream, at the stream's start if it can go there. */
+static int hbk_open_stream_io(hbk_input* input, hbk_ff_stream* source)
+{
+    uint8_t* buffer;
+
+    if (source->seek != NULL && source->seek(source->opaque, 0) < 0) {
+        return AVERROR(EIO);
+    }
+    buffer = av_malloc(HBK_IO_BUFFER);
+    if (buffer == NULL) {
+        return AVERROR(ENOMEM);
+    }
+    input->io = avio_alloc_context(buffer, HBK_IO_BUFFER, 0, source, hbk_io_read, NULL, hbk_io_seek);
+    if (input->io == NULL) {
+        av_free(buffer);
+        return AVERROR(ENOMEM);
+    }
+    if (source->seek == NULL) {
+        input->io->seekable = 0;
+    }
+    input->format = avformat_alloc_context();
+    if (input->format == NULL) {
+        return AVERROR(ENOMEM);
+    }
+    input->format->pb = input->io;
+    return 0;
 }
 
 /* On failure the input holds whatever got made, for hbk_close_input. */
-static int hbk_open_input(hbk_input* input, const char* url)
+static int hbk_open_input(hbk_input* input, const char* url, hbk_ff_stream* source)
 {
     const AVCodec* codec = NULL;
     const AVStream* stream;
     int result;
 
+    if (url == NULL) {
+        result = hbk_open_stream_io(input, source);
+        if (result < 0) {
+            return result;
+        }
+        url = "";
+    }
     result = avformat_open_input(&input->format, url, NULL, NULL);
     if (result < 0) {
         return result;
@@ -173,17 +252,12 @@ static int hbk_open_input(hbk_input* input, const char* url)
 static int hbk_refill(hbk_ff_decoder* d);
 static int hbk_measure(hbk_ff_decoder* d);
 
-int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
+/* A decoder with nothing open yet. */
+static int hbk_new(int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
 {
     hbk_ff_decoder* d;
-    size_t length;
-    int result;
 
-    if (out == NULL) {
-        return AVERROR(EINVAL);
-    }
-    *out = NULL;
-    if (path == NULL || sample_rate <= 0 || sample_rate > 768000 || channels <= 0 || channels > 64) {
+    if (sample_rate <= 0 || sample_rate > 768000 || channels <= 0 || channels > 64) {
         return AVERROR(EINVAL);
     }
 
@@ -195,20 +269,20 @@ int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels
     }
     d->out_rate = sample_rate;
     d->out_channels = channels;
-
-    /* "file:" so that a name with a colon in it is not taken for a protocol. */
-    length = strlen(path);
-    d->url = malloc(length + 6);
     d->packet = av_packet_alloc();
     d->frame = av_frame_alloc();
-    if (d->url == NULL || d->packet == NULL || d->frame == NULL) {
+    if (d->packet == NULL || d->frame == NULL) {
         hbk_ff_close(d);
         return AVERROR(ENOMEM);
     }
-    memcpy(d->url, "file:", 5);
-    memcpy(d->url + 5, path, length + 1);
+    *out = d;
+    return 0;
+}
 
-    result = hbk_open_input(&d->input, d->url);
+/* Opens what the new decoder was given. On failure the decoder is gone. */
+static int hbk_start(hbk_ff_decoder* d, hbk_ff_decoder** out)
+{
+    int result = hbk_open_input(&d->input, d->url, &d->source);
     if (result < 0) {
         hbk_ff_close(d);
         return result;
@@ -228,12 +302,68 @@ int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels
         d->origin = 0;
     }
     result = hbk_refill(d);
+    if (result < 0 && !d->info.can_seek) {
+        /* A one-way stream that gives nothing at all: the format needs to go back (MP4 with its index at the end,
+           Musepack), and ending at once would hide that. */
+        hbk_ff_close(d);
+        return result == AVERROR_EOF ? AVERROR_INVALIDDATA : result;
+    }
     if (result < 0 && result != AVERROR_EOF) {
         d->error = result;
     }
 
     *out = d;
     return 0;
+}
+
+int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
+{
+    hbk_ff_decoder* d;
+    size_t length;
+    int result;
+
+    if (out == NULL) {
+        return AVERROR(EINVAL);
+    }
+    *out = NULL;
+    if (path == NULL) {
+        return AVERROR(EINVAL);
+    }
+    result = hbk_new(sample_rate, channels, &d);
+    if (result < 0) {
+        return result;
+    }
+
+    /* "file:" so that a name with a colon in it is not taken for a protocol. */
+    length = strlen(path);
+    d->url = malloc(length + 6);
+    if (d->url == NULL) {
+        hbk_ff_close(d);
+        return AVERROR(ENOMEM);
+    }
+    memcpy(d->url, "file:", 5);
+    memcpy(d->url + 5, path, length + 1);
+    return hbk_start(d, out);
+}
+
+int32_t hbk_ff_open_stream(const hbk_ff_stream* stream, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
+{
+    hbk_ff_decoder* d;
+    int result;
+
+    if (out == NULL) {
+        return AVERROR(EINVAL);
+    }
+    *out = NULL;
+    if (stream == NULL || stream->read == NULL) {
+        return AVERROR(EINVAL);
+    }
+    result = hbk_new(sample_rate, channels, &d);
+    if (result < 0) {
+        return result;
+    }
+    d->source = *stream;
+    return hbk_start(d, out);
 }
 
 void hbk_ff_get_info(const hbk_ff_decoder* decoder, hbk_ff_info* info)
@@ -361,7 +491,7 @@ static int hbk_convert(hbk_ff_decoder* d, const AVFrame* frame)
 static int hbk_rewind(hbk_ff_decoder* d)
 {
     hbk_input input = { 0 };
-    const int result = hbk_open_input(&input, d->url);
+    const int result = hbk_open_input(&input, d->url, &d->source);
     if (result < 0) {
         hbk_close_input(&input);
         return result;
@@ -377,6 +507,13 @@ static int hbk_rewind(hbk_ff_decoder* d)
     d->error = 0;
     d->from_start = 1;
     return 0;
+}
+
+/* FFmpeg tends to report a failed read as the end. This is that failure, or 0. */
+static int hbk_io_error(const hbk_ff_decoder* d)
+{
+    const AVIOContext* io = d->input.format->pb;
+    return io != NULL && io->error < 0 && io->error != AVERROR_EOF ? io->error : 0;
 }
 
 /* ---- lengths found by reading the file through ---- */
@@ -404,6 +541,9 @@ static int hbk_measure_packets(hbk_ff_decoder* d)
     while ((result = hbk_next_packet(d)) >= 0) {
         total += d->packet->duration;
         av_packet_unref(d->packet);
+    }
+    if (hbk_io_error(d) < 0) {
+        return hbk_io_error(d);
     }
     d->info.length = result == AVERROR_EOF ? av_rescale_q(total, time_base, frames) : -1;
     return hbk_rewind(d);
@@ -436,6 +576,10 @@ static int hbk_measure_mpc8(hbk_ff_decoder* d)
         av_packet_unref(last);
         av_packet_move_ref(last, d->packet);
         packets++;
+    }
+    if (hbk_io_error(d) < 0) {
+        av_packet_free(&last);
+        return hbk_io_error(d);
     }
 
     d->info.length = -1; /* better than one known to be wrong */
@@ -594,9 +738,8 @@ static int hbk_refill(hbk_ff_decoder* d)
         }
         result = av_read_frame(d->input.format, d->packet);
         if (result == AVERROR_EOF) {
-            const AVIOContext* io = d->input.format->pb;
-            if (io != NULL && io->error < 0 && io->error != AVERROR_EOF) {
-                return io->error;
+            if (hbk_io_error(d) < 0) {
+                return hbk_io_error(d);
             }
             d->draining = 1;
             result = avcodec_send_packet(d->input.codec, NULL);
@@ -681,6 +824,7 @@ int32_t hbk_ff_seek(hbk_ff_decoder* decoder, int64_t frame)
     }
     result = hbk_rewind(decoder);
     if (result < 0) {
+        decoder->error = result; /* a stream has moved from under what was open */
         return result;
     }
 

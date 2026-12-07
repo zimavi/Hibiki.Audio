@@ -242,11 +242,33 @@ public sealed class AudioEngine : IAsyncDisposable
     /// <summary>
     /// Closes whatever is open, then opens <paramref name="source"/> into <see cref="AudioEngineState.Stopped"/> at the
     /// start. If it cannot be opened the engine is left closed and this throws what the decoder threw. The
-    /// cancellation token only covers the wait for earlier commands.
+    /// cancellation token only covers the wait for earlier commands. When this fails, a stream source's stream is
+    /// disposed unless it was made with leaveOpen.
     /// </summary>
     public async Task OpenAsync(AudioSource source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
+        try
+        {
+            await OpenCoreAsync(source, cancellationToken);
+        }
+        catch
+        {
+            try
+            {
+                source.Discard();
+            }
+            catch (Exception)
+            {
+                // Why it did not open matters more.
+            }
+
+            throw;
+        }
+    }
+
+    private async Task OpenCoreAsync(AudioSource source, CancellationToken cancellationToken)
+    {
         using var _ = await EnterAsync(cancellationToken);
 
         EnsureDeviceRunning();

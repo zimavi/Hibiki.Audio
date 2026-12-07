@@ -4,9 +4,9 @@ using Hibiki.Audio.FFmpeg.Interop;
 namespace Hibiki.Audio.FFmpeg;
 
 /// <summary>
-/// Decodes files with Hibiki's own build of FFmpeg: WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE,
+/// Decodes files and streams with Hibiki's own build of FFmpeg: WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE,
 /// WavPack, Musepack, TTA and DSD. Needs the native <c>hibiki_ffmpeg</c> library and the FFmpeg libraries beside it,
-/// found under <c>runtimes/&lt;rid&gt;/native</c>. Streams are not supported yet.
+/// found under <c>runtimes/&lt;rid&gt;/native</c>.
 /// </summary>
 public sealed class FFmpegDecoderBackend : IAudioDecoderBackend
 {
@@ -38,15 +38,20 @@ public sealed class FFmpegDecoderBackend : IAudioDecoderBackend
     }
 
     /// <exception cref="FileNotFoundException">There is no such file.</exception>
-    /// <exception cref="IOException">The file cannot be read or is not audio FFmpeg understands.</exception>
-    /// <exception cref="NotSupportedException">The source is a stream.</exception>
+    /// <exception cref="IOException">
+    /// The file or stream cannot be read or is not audio FFmpeg understands. What a stream threw is the inner exception.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The source is neither a file nor a stream.</exception>
     public IAudioDecoder Open(AudioSource source, AudioFormat format)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(format.SampleRate, nameof(format));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(format.Channels, nameof(format));
+        if (source.Stream is { } stream)
+            return OpenStream(stream, source.LeaveOpen, format);
+
         if (source.Path is not { } path)
-            throw new NotSupportedException("The FFmpeg backend cannot decode streams yet, only files.");
+            throw new NotSupportedException("The FFmpeg backend decodes files and streams only.");
 
         var result = NativeMethods.OpenFile(path, format.SampleRate, format.Channels, out var handle);
         if (result == 0)
@@ -55,5 +60,27 @@ public sealed class FFmpegDecoderBackend : IAudioDecoderBackend
         handle.Dispose();
         var message = $"Could not open '{path}': {NativeMethods.ErrorMessage(result)} (FFmpeg {result}).";
         throw result == NoSuchFile ? new FileNotFoundException(message, path) : new IOException(message);
+    }
+
+    private static unsafe FFmpegDecoder OpenStream(Stream stream, bool leaveOpen, AudioFormat format)
+    {
+        var input = new StreamInput(stream, leaveOpen);
+        try
+        {
+            var native = input.Describe();
+            var result = NativeMethods.OpenStream(&native, format.SampleRate, format.Channels, out var handle);
+            if (result == 0)
+                return new FFmpegDecoder(handle, format.Channels, input);
+
+            handle.Dispose();
+            var hint = stream.CanSeek ? "" : " Some files need a stream that can seek, such as Musepack and an .m4a with its index at the end.";
+            throw new IOException(
+                $"Could not open the stream: {NativeMethods.ErrorMessage(result)} (FFmpeg {result}).{hint}", input.Failure);
+        }
+        catch
+        {
+            input.Release(); // the stream itself stays the caller's
+            throw;
+        }
     }
 }

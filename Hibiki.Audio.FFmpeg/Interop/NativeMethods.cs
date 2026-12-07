@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
     public const string Library = "hibiki_ffmpeg";
 
     /// <summary>Must equal HBK_FF_ABI_VERSION in the header.</summary>
-    public const int AbiVersion = 1;
+    public const int AbiVersion = 2;
 
     public const int CodecCapacity = 32;
 
@@ -38,6 +38,10 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Library, EntryPoint = "hbk_ff_open_file", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int OpenFile(string path, int sampleRate, int channels, out DecoderHandle decoder);
+
+    [LibraryImport(Library, EntryPoint = "hbk_ff_open_stream")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int OpenStream(NativeStream* stream, int sampleRate, int channels, out DecoderHandle decoder);
 
     [LibraryImport(Library, EntryPoint = "hbk_ff_get_info")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -73,6 +77,16 @@ internal unsafe struct NativeInfo
     public int BitsPerSample;
     public int CanSeek;
     public long BitRate;
+    public long Length;
+}
+
+/// <summary>hbk_ff_stream</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeStream
+{
+    public nint Opaque;
+    public delegate* unmanaged[Cdecl]<nint, byte*, int, int> Read;
+    public delegate* unmanaged[Cdecl]<nint, long, int> Seek;
     public long Length;
 }
 
