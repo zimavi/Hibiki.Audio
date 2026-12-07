@@ -241,10 +241,14 @@ public sealed class AudioEngine : IAsyncDisposable
 
     /// <summary>
     /// Closes whatever is open, then opens <paramref name="source"/> into <see cref="AudioEngineState.Stopped"/> at the
-    /// start. If it cannot be opened the engine is left closed and this throws what the decoder threw. The
-    /// cancellation token only covers the wait for earlier commands. When this fails, a stream source's stream is
-    /// disposed unless it was made with leaveOpen.
+    /// start. If it cannot be opened the engine is left closed and this throws what the decoder threw. When this fails,
+    /// a stream source's stream is disposed unless it was made with leaveOpen.
     /// </summary>
+    /// <remarks>
+    /// Cancelling while this waits for earlier commands changes nothing. Cancelling while the source is being opened
+    /// leaves the engine closed, what was open before included; it takes effect once a read in progress returns.
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public async Task OpenAsync(AudioSource source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -278,7 +282,7 @@ public sealed class AudioEngine : IAsyncDisposable
         SetState(AudioEngineState.Closed);
         Volatile.Write(ref _workerFailure, null);
 
-        var opened = await _worker.OpenAsync(generation, source);
+        var opened = await _worker.OpenAsync(generation, source, cancellationToken: cancellationToken);
         _loaded = new Loaded(opened.Info, opened.Length, opened.CanSeek);
         Volatile.Write(ref _startFrame, 0);
         SetState(AudioEngineState.Stopped);

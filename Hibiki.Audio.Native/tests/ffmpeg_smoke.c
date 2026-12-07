@@ -125,7 +125,7 @@ static void exact_stereo(void)
     int read;
 
     write_wav(AWKWARD_NAME, 2, 48000, FRAMES, ramp);
-    CHECK(hbk_ff_open_file(AWKWARD_NAME, 48000, 2, &decoder) == 0);
+    CHECK(hbk_ff_open_file(AWKWARD_NAME, 48000, 2, NULL, &decoder) == 0);
     if (decoder == NULL) {
         return;
     }
@@ -168,7 +168,7 @@ static void channels(void)
     int read;
 
     write_wav("mono.wav", 1, 48000, 4800, ramp);
-    CHECK(hbk_ff_open_file("mono.wav", 48000, 2, &decoder) == 0);
+    CHECK(hbk_ff_open_file("mono.wav", 48000, 2, NULL, &decoder) == 0);
     if (decoder != NULL) {
         read = read_all(decoder, buffer, FRAMES, 2);
         CHECK(read == 4800);
@@ -180,7 +180,7 @@ static void channels(void)
     }
 
     write_wav("surround.wav", 6, 48000, 4800, loud);
-    CHECK(hbk_ff_open_file("surround.wav", 48000, 2, &decoder) == 0);
+    CHECK(hbk_ff_open_file("surround.wav", 48000, 2, NULL, &decoder) == 0);
     if (decoder != NULL) {
         read = read_all(decoder, buffer, FRAMES, 2);
         CHECK(read == 4800);
@@ -200,7 +200,7 @@ static void resampled(void)
     int read;
 
     write_wav("sine.wav", 1, 44100, 44100, sine);
-    CHECK(hbk_ff_open_file("sine.wav", 48000, 1, &decoder) == 0);
+    CHECK(hbk_ff_open_file("sine.wav", 48000, 1, NULL, &decoder) == 0);
     if (decoder == NULL) {
         return;
     }
@@ -235,7 +235,7 @@ static void refused(void)
     FILE* file;
     int result;
 
-    result = hbk_ff_open_file("there is no such file.wav", 48000, 2, &decoder);
+    result = hbk_ff_open_file("there is no such file.wav", 48000, 2, NULL, &decoder);
     CHECK(result < 0 && decoder == NULL);
     hbk_ff_error_string(result, message, sizeof(message));
     CHECK(strlen(message) > 0);
@@ -247,10 +247,10 @@ static void refused(void)
             fputc((i * 31) % 97, file);
         }
         fclose(file);
-        CHECK(hbk_ff_open_file("garbage.wav", 48000, 2, &decoder) < 0 && decoder == NULL);
+        CHECK(hbk_ff_open_file("garbage.wav", 48000, 2, NULL, &decoder) < 0 && decoder == NULL);
         remove("garbage.wav");
     }
-    CHECK(hbk_ff_open_file("garbage.wav", 0, 2, &decoder) < 0);
+    CHECK(hbk_ff_open_file("garbage.wav", 0, 2, NULL, &decoder) < 0);
     hbk_ff_close(NULL);
 }
 

@@ -24,6 +24,7 @@ struct hbk_ff_decoder {
     hbk_input input;
     char* url;              /* NULL for a stream */
     hbk_ff_stream source;
+    const int32_t* cancel;  /* only while opening */
     AVPacket* packet;
     AVFrame* frame;
     hbk_ff_info info;
@@ -134,10 +135,22 @@ static void hbk_close_input(hbk_input* input)
     }
 }
 
+/* Set by another thread. FFmpeg asks this before each read of a file; a stream's reader asks for itself. */
+static int hbk_cancelled(void* opaque)
+{
+    const hbk_ff_decoder* d = opaque;
+    return d->cancel != NULL && *(const volatile int32_t*)d->cancel != 0;
+}
+
 static int hbk_io_read(void* opaque, uint8_t* buffer, int size)
 {
-    const hbk_ff_stream* source = opaque;
-    const int32_t read = source->read(source->opaque, buffer, size);
+    const hbk_ff_stream* source = &((hbk_ff_decoder*)opaque)->source;
+    int32_t read;
+
+    if (hbk_cancelled(opaque)) {
+        return AVERROR_EXIT;
+    }
+    read = source->read(source->opaque, buffer, size);
     if (read == 0) {
         return AVERROR_EOF;
     }
@@ -146,7 +159,7 @@ static int hbk_io_read(void* opaque, uint8_t* buffer, int size)
 
 static int64_t hbk_io_seek(void* opaque, int64_t offset, int whence)
 {
-    const hbk_ff_stream* source = opaque;
+    const hbk_ff_stream* source = &((hbk_ff_decoder*)opaque)->source;
 
     whence &= ~AVSEEK_FORCE;
     if (source->seek == NULL) {
@@ -172,8 +185,9 @@ static int64_t hbk_io_seek(void* opaque, int64_t offset, int whence)
 }
 
 /* Gives the input its own reader over the stream, at the stream's start if it can go there. */
-static int hbk_open_stream_io(hbk_input* input, hbk_ff_stream* source)
+static int hbk_open_stream_io(hbk_ff_decoder* d, hbk_input* input)
 {
+    const hbk_ff_stream* source = &d->source;
     uint8_t* buffer;
 
     if (source->seek != NULL && source->seek(source->opaque, 0) < 0) {
@@ -183,7 +197,7 @@ static int hbk_open_stream_io(hbk_input* input, hbk_ff_stream* source)
     if (buffer == NULL) {
         return AVERROR(ENOMEM);
     }
-    input->io = avio_alloc_context(buffer, HBK_IO_BUFFER, 0, source, hbk_io_read, NULL, hbk_io_seek);
+    input->io = avio_alloc_context(buffer, HBK_IO_BUFFER, 0, d, hbk_io_read, NULL, hbk_io_seek);
     if (input->io == NULL) {
         av_free(buffer);
         return AVERROR(ENOMEM);
@@ -191,23 +205,26 @@ static int hbk_open_stream_io(hbk_input* input, hbk_ff_stream* source)
     if (source->seek == NULL) {
         input->io->seekable = 0;
     }
-    input->format = avformat_alloc_context();
-    if (input->format == NULL) {
-        return AVERROR(ENOMEM);
-    }
     input->format->pb = input->io;
     return 0;
 }
 
 /* On failure the input holds whatever got made, for hbk_close_input. */
-static int hbk_open_input(hbk_input* input, const char* url, hbk_ff_stream* source)
+static int hbk_open_input(hbk_ff_decoder* d, hbk_input* input)
 {
+    const char* url = d->url;
     const AVCodec* codec = NULL;
     const AVStream* stream;
     int result;
 
+    input->format = avformat_alloc_context();
+    if (input->format == NULL) {
+        return AVERROR(ENOMEM);
+    }
+    input->format->interrupt_callback.callback = hbk_cancelled;
+    input->format->interrupt_callback.opaque = d;
     if (url == NULL) {
-        result = hbk_open_stream_io(input, source);
+        result = hbk_open_stream_io(d, input);
         if (result < 0) {
             return result;
         }
@@ -282,7 +299,7 @@ static int hbk_new(int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
 /* Opens what the new decoder was given. On failure the decoder is gone. */
 static int hbk_start(hbk_ff_decoder* d, hbk_ff_decoder** out)
 {
-    int result = hbk_open_input(&d->input, d->url, &d->source);
+    int result = hbk_open_input(d, &d->input);
     if (result < 0) {
         hbk_ff_close(d);
         return result;
@@ -312,11 +329,13 @@ static int hbk_start(hbk_ff_decoder* d, hbk_ff_decoder** out)
         d->error = result;
     }
 
+    d->cancel = NULL; /* the caller's flag lasts no longer than the call */
     *out = d;
     return 0;
 }
 
-int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
+int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels, const int32_t* cancel,
+                         hbk_ff_decoder** out)
 {
     hbk_ff_decoder* d;
     size_t length;
@@ -343,10 +362,12 @@ int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels
     }
     memcpy(d->url, "file:", 5);
     memcpy(d->url + 5, path, length + 1);
+    d->cancel = cancel;
     return hbk_start(d, out);
 }
 
-int32_t hbk_ff_open_stream(const hbk_ff_stream* stream, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
+int32_t hbk_ff_open_stream(const hbk_ff_stream* stream, int32_t sample_rate, int32_t channels, const int32_t* cancel,
+                           hbk_ff_decoder** out)
 {
     hbk_ff_decoder* d;
     int result;
@@ -363,6 +384,7 @@ int32_t hbk_ff_open_stream(const hbk_ff_stream* stream, int32_t sample_rate, int
         return result;
     }
     d->source = *stream;
+    d->cancel = cancel;
     return hbk_start(d, out);
 }
 
@@ -491,7 +513,7 @@ static int hbk_convert(hbk_ff_decoder* d, const AVFrame* frame)
 static int hbk_rewind(hbk_ff_decoder* d)
 {
     hbk_input input = { 0 };
-    const int result = hbk_open_input(&input, d->url, &d->source);
+    const int result = hbk_open_input(d, &input);
     if (result < 0) {
         hbk_close_input(&input);
         return result;

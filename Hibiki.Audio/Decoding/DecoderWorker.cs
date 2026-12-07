@@ -34,6 +34,8 @@ internal sealed class DecoderWorker : IDisposable
 
     private sealed record Request(Kind Kind, long Generation, AudioSource? Source, long Frame)
     {
+        public CancellationToken CancellationToken { get; init; }
+
         public TaskCompletionSource<OpenedSource> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -92,13 +94,14 @@ internal sealed class DecoderWorker : IDisposable
     /// <remarks>
     /// If this fails the old source is gone and nothing is decoded; when the source opened but could not seek to
     /// <paramref name="startFrame"/> (<see cref="NotSupportedException"/>, or the decoder threw), it stays open until
-    /// the next request.
+    /// the next request. Cancelling gives up on an open that has not finished: nothing is left open.
     /// </remarks>
-    public Task<OpenedSource> OpenAsync(long generation, AudioSource source, long startFrame = 0)
+    public Task<OpenedSource> OpenAsync(
+        long generation, AudioSource source, long startFrame = 0, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegative(startFrame);
-        return Submit(new Request(Kind.Open, generation, source, startFrame));
+        return Submit(new Request(Kind.Open, generation, source, startFrame) { CancellationToken = cancellationToken });
     }
 
     /// <summary>Moves the open source to <paramref name="frame"/> and starts the new generation there.</summary>
@@ -188,7 +191,8 @@ internal sealed class DecoderWorker : IDisposable
             {
                 _reading = false;
                 DisposeDecoder();
-                _decoder = request.Source!.Open(_backend, _format);
+                _decoder = request.Source!.Open(_backend, _format, request.CancellationToken);
+                request.CancellationToken.ThrowIfCancellationRequested(); // the decoder may not have looked
                 _opened = new OpenedSource(_decoder.Info, _decoder.Length, _decoder.CanSeek);
             }
             else if (_decoder is null)
@@ -215,6 +219,12 @@ internal sealed class DecoderWorker : IDisposable
         catch (Exception exception)
         {
             _reading = false;
+            if (request.CancellationToken.IsCancellationRequested)
+            {
+                DisposeDecoder();
+                exception = new OperationCanceledException(request.CancellationToken);
+            }
+
             request.Done.SetException(exception);
         }
     }

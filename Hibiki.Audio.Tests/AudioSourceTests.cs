@@ -8,7 +8,7 @@ public class AudioSourceTests
     {
         public AudioSource? Opened { get; private set; }
 
-        public IAudioDecoder Open(AudioSource source, AudioFormat format)
+        public IAudioDecoder Open(AudioSource source, AudioFormat format, CancellationToken cancellationToken)
         {
             Opened = source;
             return new ToneDecoder(format);
@@ -21,7 +21,7 @@ public class AudioSourceTests
         var source = AudioSource.FromFile("song.flac");
         var backend = new RecordingBackend();
 
-        using var decoder = source.Open(backend, TestAudio.Stereo);
+        using var decoder = source.Open(backend, TestAudio.Stereo, TestContext.Current.CancellationToken);
 
         Assert.Equal(AudioSourceKind.File, source.Kind);
         Assert.Equal("song.flac", source.Path);
@@ -64,9 +64,9 @@ public class AudioSourceTests
         var source = AudioSource.FromStream(new MemoryStream(), leaveOpen: true);
         var backend = new RecordingBackend();
 
-        source.Open(backend, TestAudio.Stereo).Dispose();
+        source.Open(backend, TestAudio.Stereo, TestContext.Current.CancellationToken).Dispose();
 
-        Assert.Throws<InvalidOperationException>(() => source.Open(backend, TestAudio.Stereo));
+        Assert.Throws<InvalidOperationException>(() => source.Open(backend, TestAudio.Stereo, TestContext.Current.CancellationToken));
     }
 
     [Theory]
@@ -83,6 +83,30 @@ public class AudioSourceTests
         Assert.Equal(leaveOpen, stream.CanRead);
     }
 
+    // A decoder that opens regardless, and one that fails because it was told to stop: cancelled either way.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancelling_an_open_in_progress_leaves_the_engine_closed(bool fails)
+    {
+        await using var engine = new AudioEngineBuilder().UseOutput(new VirtualOutputBackend()).Build();
+        using var cancellation = new CancellationTokenSource();
+        ToneDecoder? opened = null;
+        await engine.OpenAsync(AudioSource.FromDecoder(format => new ToneDecoder(format)), cancellation.Token);
+
+        var open = engine.OpenAsync(
+            AudioSource.FromDecoder(format =>
+            {
+                cancellation.Cancel();
+                return fails ? throw new IOException("interrupted") : opened = new ToneDecoder(format);
+            }),
+            cancellation.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => open);
+        Assert.Equal(AudioEngineState.Closed, engine.State);
+        Assert.Equal(!fails, opened?.Disposed ?? false);
+    }
+
     [Fact]
     public void A_custom_source_creates_its_decoder_with_the_engine_format_and_skips_the_backend()
     {
@@ -94,7 +118,7 @@ public class AudioSourceTests
         });
         var backend = new RecordingBackend();
 
-        using var decoder = source.Open(backend, TestAudio.Stereo);
+        using var decoder = source.Open(backend, TestAudio.Stereo, TestContext.Current.CancellationToken);
 
         Assert.Equal(AudioSourceKind.Decoder, source.Kind);
         Assert.Equal(TestAudio.Stereo, asked);
@@ -107,8 +131,8 @@ public class AudioSourceTests
     {
         var source = AudioSource.FromDecoder(format => new ToneDecoder(format));
 
-        using var first = source.Open(null, TestAudio.Stereo);
-        using var second = source.Open(null, TestAudio.Stereo);
+        using var first = source.Open(null, TestAudio.Stereo, TestContext.Current.CancellationToken);
+        using var second = source.Open(null, TestAudio.Stereo, TestContext.Current.CancellationToken);
 
         Assert.NotSame(first, second);
     }
@@ -119,7 +143,7 @@ public class AudioSourceTests
 
     [Fact]
     public void A_file_without_a_decoder_backend_says_so() =>
-        Assert.Throws<InvalidOperationException>(() => AudioSource.FromFile("song.flac").Open(null, TestAudio.Stereo));
+        Assert.Throws<InvalidOperationException>(() => AudioSource.FromFile("song.flac").Open(null, TestAudio.Stereo, TestContext.Current.CancellationToken));
 
     [Fact]
     public void The_tone_decoder_reads_to_the_end_and_seeks_exactly()

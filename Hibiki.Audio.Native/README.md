@@ -48,6 +48,9 @@ AAC (`.aac`) starts with the encoder's 1024 added ones, so their positions are s
 An MP3 without a Xing or VBRI header, raw AAC and Musepack are read through when opened, without decoding, to find
 their length: FFmpeg guesses the first two from the bit rate and rounds Musepack down to packets of 1.7 s. Its seek
 fails in Musepack too, so seeking there skips packets instead.
+Opening can be stopped by a flag that another thread sets: FFmpeg's interrupt callback checks it before each read of a
+file, the stream reader before each read of a stream.
+
 A stream is read through two callbacks (`hbk_ff_stream`); a seek takes it back to where it began and opens it again, as
 with a file. One that cannot seek gives its size as 0 (unknown), without which FFmpeg's MP3 reader leaves the encoder's
 padding in, and fails to open if it yields no audio at all (MP4 with the index at the end, Musepack).

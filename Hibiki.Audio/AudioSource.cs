@@ -73,7 +73,7 @@ public sealed class AudioSource
     }
 
     /// <summary>Opens a custom source, or a file or stream through <paramref name="backend"/>.</summary>
-    internal IAudioDecoder Open(IAudioDecoderBackend? backend, AudioFormat format)
+    internal IAudioDecoder Open(IAudioDecoderBackend? backend, AudioFormat format, CancellationToken cancellationToken = default)
     {
         if (_createDecoder is not null)
             return _createDecoder(format);
@@ -84,7 +84,7 @@ public sealed class AudioSource
         if (Stream is not null && Interlocked.Exchange(ref _streamTaken, 1) != 0)
             throw new InvalidOperationException("This stream source has been opened already; make a new one.");
 
-        return backend.Open(this, format);
+        return backend.Open(this, format, cancellationToken);
     }
 
     /// <summary>For an open that failed: a stream not to be left open goes with it.</summary>

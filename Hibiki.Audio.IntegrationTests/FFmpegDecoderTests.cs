@@ -57,7 +57,7 @@ public sealed class FFmpegDecoderTests : IDisposable
     {
         const int length = 96000;
         var path = Wav("ü 音.wav", 2, 48000, length, Ramp);
-        var decoder = FFmpegDecoderBackend.Create().Open(AudioSource.FromFile(path), Stereo);
+        var decoder = FFmpegDecoderBackend.Create().Open(AudioSource.FromFile(path), Stereo, TestContext.Current.CancellationToken);
 
         Assert.Equal(new AudioSourceInfo("pcm_s16le", 48000, 2, 16, 1536000), decoder.Info);
         Assert.Equal((length, true), (decoder.Length, decoder.CanSeek));
@@ -84,9 +84,9 @@ public sealed class FFmpegDecoderTests : IDisposable
         var garbage = Path.Combine(_folder, "garbage.wav");
         File.WriteAllBytes(garbage, [.. Enumerable.Range(0, 4000).Select(i => (byte)(i * 31 % 97))]);
 
-        Assert.Equal(missing, Assert.Throws<FileNotFoundException>(() => backend.Open(AudioSource.FromFile(missing), Stereo)).FileName);
-        Assert.Contains("garbage.wav", Assert.Throws<IOException>(() => backend.Open(AudioSource.FromFile(garbage), Stereo)).Message);
-        Assert.Throws<IOException>(() => backend.Open(AudioSource.FromStream(new MemoryStream()), Stereo));
+        Assert.Equal(missing, Assert.Throws<FileNotFoundException>(() => backend.Open(AudioSource.FromFile(missing), Stereo, TestContext.Current.CancellationToken)).FileName);
+        Assert.Contains("garbage.wav", Assert.Throws<IOException>(() => backend.Open(AudioSource.FromFile(garbage), Stereo, TestContext.Current.CancellationToken)).Message);
+        Assert.Throws<IOException>(() => backend.Open(AudioSource.FromStream(new MemoryStream()), Stereo, TestContext.Current.CancellationToken));
     }
 
     [Fact]

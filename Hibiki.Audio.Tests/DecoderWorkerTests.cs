@@ -253,10 +253,10 @@ public sealed class DecoderWorkerTests : IDisposable
             return new ToneDecoder(format);
         });
 
-        var first = _worker.OpenAsync(1, slow);
+        var first = _worker.OpenAsync(1, slow, cancellationToken: TestContext.Current.CancellationToken);
         entered.Wait(Timeout, TestContext.Current.CancellationToken);
-        var replaced = _worker.OpenAsync(2, Tone(1000));
-        var latest = _worker.OpenAsync(3, Tone(2000));
+        var replaced = _worker.OpenAsync(2, Tone(1000), cancellationToken: TestContext.Current.CancellationToken);
+        var latest = _worker.OpenAsync(3, Tone(2000), cancellationToken: TestContext.Current.CancellationToken);
         release.Set();
 
         await first.WaitAsync(Timeout, TestContext.Current.CancellationToken);

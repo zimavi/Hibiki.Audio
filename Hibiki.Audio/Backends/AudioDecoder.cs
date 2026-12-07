@@ -51,5 +51,10 @@ public interface IAudioDecoderBackend
     /// <param name="format">What <see cref="IAudioDecoder.Read"/> must deliver.</param>
     /// <exception cref="AudioBackendException">The backend itself is not usable, for instance its native library is missing.</exception>
     /// <exception cref="IOException">The source cannot be read or is not audio the backend understands.</exception>
-    IAudioDecoder Open(AudioSource source, AudioFormat format);
+    /// <param name="cancellationToken">
+    /// Gives up on opening; a backend that can stop part-way does. One that ignores it is still safe: the engine disposes
+    /// what it returns.
+    /// </param>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    IAudioDecoder Open(AudioSource source, AudioFormat format, CancellationToken cancellationToken = default);
 }

@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
     public const string Library = "hibiki_ffmpeg";
 
     /// <summary>Must equal HBK_FF_ABI_VERSION in the header.</summary>
-    public const int AbiVersion = 2;
+    public const int AbiVersion = 3;
 
     public const int CodecCapacity = 32;
 
@@ -37,11 +37,11 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Library, EntryPoint = "hbk_ff_open_file", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int OpenFile(string path, int sampleRate, int channels, out DecoderHandle decoder);
+    public static partial int OpenFile(string path, int sampleRate, int channels, int* cancel, out DecoderHandle decoder);
 
     [LibraryImport(Library, EntryPoint = "hbk_ff_open_stream")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int OpenStream(NativeStream* stream, int sampleRate, int channels, out DecoderHandle decoder);
+    public static partial int OpenStream(NativeStream* stream, int sampleRate, int channels, int* cancel, out DecoderHandle decoder);
 
     [LibraryImport(Library, EntryPoint = "hbk_ff_get_info")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

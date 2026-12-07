@@ -14,6 +14,10 @@ public sealed class StreamSourceTests
     {
         private readonly MemoryStream _inner = new(bytes);
 
+        public int Reads { get; private set; }
+
+        public Action<int>? Reading { get; init; }
+
         public bool Disposed { get; private set; }
 
         public override bool CanRead => !Disposed;
@@ -32,6 +36,7 @@ public sealed class StreamSourceTests
 
         public override int Read(byte[] buffer, int offset, int count)
         {
+            Reading?.Invoke(++Reads);
             if (_inner.Position >= failAt)
                 throw new TimeoutException("the network is gone");
 
@@ -159,6 +164,45 @@ public sealed class StreamSourceTests
         });
 
         Assert.IsType<TimeoutException>(failure.InnerException);
+    }
+
+    // tone-vbr.mp3 is cancelled while it is being read through for its length, the others while being looked at.
+    [Theory]
+    [InlineData("tone.flac", false, 1)]
+    [InlineData("tone-vbr.mp3", true, 1)]
+    [InlineData("tone-vbr.mp3", true, 40)]
+    [InlineData("tone.ogg", true, 3)]
+    public void Cancelling_stops_the_reading(string fixture, bool canSeek, int after)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var stream = new TestStream(File.ReadAllBytes(PathOf(fixture)), canSeek)
+        {
+            Reading = reads =>
+            {
+                if (reads == after)
+                    cancellation.Cancel();
+            },
+        };
+
+        Assert.Throws<OperationCanceledException>(
+            () => FFmpegDecoderBackend.Create().Open(AudioSource.FromStream(stream), Format, cancellation.Token));
+
+        Assert.Equal(after, stream.Reads);
+        Assert.False(stream.Disposed); // the engine's to dispose, not the backend's
+    }
+
+    [Fact]
+    public async Task The_engine_gives_up_a_slow_open_when_told_to()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var stream = new TestStream(File.ReadAllBytes(PathOf("tone.flac"))) { Reading = _ => cancellation.Cancel() };
+        await using var engine = new AudioEngineBuilder().UseOutput(MiniaudioOutputBackend.CreateNull()).UseFFmpeg().Build();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => engine.OpenAsync(AudioSource.FromStream(stream), cancellation.Token));
+
+        Assert.Equal(AudioEngineState.Closed, engine.State);
+        Assert.True(stream.Disposed);
     }
 
     // Uncompressed audio has no packets to be damaged, so a failure taken for the end would go unnoticed.

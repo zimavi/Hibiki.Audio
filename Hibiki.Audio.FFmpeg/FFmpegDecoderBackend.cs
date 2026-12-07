@@ -42,18 +42,27 @@ public sealed class FFmpegDecoderBackend : IAudioDecoderBackend
     /// The file or stream cannot be read or is not audio FFmpeg understands. What a stream threw is the inner exception.
     /// </exception>
     /// <exception cref="NotSupportedException">The source is neither a file nor a stream.</exception>
-    public IAudioDecoder Open(AudioSource source, AudioFormat format)
+    /// <exception cref="OperationCanceledException">The token was cancelled; takes effect at the next read.</exception>
+    public unsafe IAudioDecoder Open(AudioSource source, AudioFormat format, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(format.SampleRate, nameof(format));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(format.Channels, nameof(format));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // The native side watches this while it opens. Disposing the registration waits out a write in progress.
+        var cancel = stackalloc int[1];
+        var address = (nint)cancel;
+        using var registration = cancellationToken.Register(() => Volatile.Write(ref *(int*)address, 1));
+
         if (source.Stream is { } stream)
-            return OpenStream(stream, source.LeaveOpen, format);
+            return OpenStream(stream, source.LeaveOpen, format, cancel, cancellationToken);
 
         if (source.Path is not { } path)
             throw new NotSupportedException("The FFmpeg backend decodes files and streams only.");
 
-        var result = NativeMethods.OpenFile(path, format.SampleRate, format.Channels, out var handle);
+        var result = NativeMethods.OpenFile(path, format.SampleRate, format.Channels, cancel, out var handle);
+        ThrowIfCancelled(handle, cancellationToken);
         if (result == 0)
             return new FFmpegDecoder(handle, format.Channels);
 
@@ -62,13 +71,25 @@ public sealed class FFmpegDecoderBackend : IAudioDecoderBackend
         throw result == NoSuchFile ? new FileNotFoundException(message, path) : new IOException(message);
     }
 
-    private static unsafe FFmpegDecoder OpenStream(Stream stream, bool leaveOpen, AudioFormat format)
+    // Whether or not the open got through, it is not wanted any more.
+    private static void ThrowIfCancelled(DecoderHandle handle, CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.IsCancellationRequested)
+            return;
+
+        handle.Dispose();
+        throw new OperationCanceledException(cancellationToken);
+    }
+
+    private static unsafe FFmpegDecoder OpenStream(
+        Stream stream, bool leaveOpen, AudioFormat format, int* cancel, CancellationToken cancellationToken)
     {
         var input = new StreamInput(stream, leaveOpen);
         try
         {
             var native = input.Describe();
-            var result = NativeMethods.OpenStream(&native, format.SampleRate, format.Channels, out var handle);
+            var result = NativeMethods.OpenStream(&native, format.SampleRate, format.Channels, cancel, out var handle);
+            ThrowIfCancelled(handle, cancellationToken);
             if (result == 0)
                 return new FFmpegDecoder(handle, format.Channels, input);
 
