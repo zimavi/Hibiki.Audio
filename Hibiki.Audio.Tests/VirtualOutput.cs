@@ -7,6 +7,12 @@ internal sealed class VirtualOutputBackend : IAudioOutputBackend
 {
     public VirtualOutputDevice? Device { get; private set; }
 
+    /// <summary>The id asked for by each successful open, in order.</summary>
+    public List<string?> Opened { get; } = [];
+
+    /// <summary>An id that cannot be opened, as of a device that has been unplugged.</summary>
+    public string? Missing { get; set; }
+
     public bool Disposed { get; private set; }
 
     public bool FailOpen { get; set; }
@@ -15,9 +21,10 @@ internal sealed class VirtualOutputBackend : IAudioOutputBackend
 
     public IAudioOutputDevice Open(string? deviceId, AudioFormat format, int periodFrames, IAudioRenderer renderer)
     {
-        if (FailOpen)
+        if (FailOpen || (deviceId is not null && deviceId == Missing))
             throw new AudioBackendException("No device.");
 
+        Opened.Add(deviceId);
         return Device = new VirtualOutputDevice(format, periodFrames, renderer);
     }
 
@@ -34,6 +41,15 @@ internal sealed class VirtualOutputDevice(AudioFormat format, int periodFrames, 
     private int _stops;
 
     public bool FailStart { get; set; }
+
+    private volatile bool _stalled;
+
+    /// <summary>Started, but no longer asking for audio: what a dead device looks like.</summary>
+    public bool Stalled
+    {
+        get => _stalled;
+        set => _stalled = value;
+    }
 
     public bool Disposed { get; private set; }
 
@@ -108,7 +124,7 @@ internal sealed class VirtualOutputDevice(AudioFormat format, int periodFrames, 
         var block = new float[periodFrames * format.Channels];
         while (!_stop)
         {
-            for (var i = 0; i < 4 && !_stop; i++)
+            for (var i = 0; i < 4 && !_stop && !_stalled; i++)
             {
                 renderer.Render(block);
                 lock (_gate)

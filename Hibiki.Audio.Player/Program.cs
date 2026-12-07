@@ -36,6 +36,7 @@ try
 {
     await using var engine = new AudioEngineBuilder().UseMiniaudio().UseFFmpeg().Build();
     engine.Error += (_, e) => messages.Enqueue($"error: {e.Exception.Message}");
+    engine.DeviceChanged += (_, _) => messages.Enqueue("the output device changed");
     var interactive = !Console.IsInputRedirected;
     engine.Ended += (_, _) => messages.Enqueue(interactive ? "end of file; space plays it again" : "end of file");
     await engine.OpenAsync(AudioSource.FromFile(path));

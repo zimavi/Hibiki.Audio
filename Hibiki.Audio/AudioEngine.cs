@@ -47,7 +47,7 @@ public sealed class AudioErrorEventArgs(Exception exception) : EventArgs
 /// but open or close when faulted) throws <see cref="InvalidOperationException"/>; asking for what already is, such as
 /// playing while playing, does nothing. Events are raised one after another on a thread of the engine's own, so a
 /// handler may call the engine; a handler that throws is ignored. The output device runs only while something is, or
-/// is about to be, heard.
+/// is about to be, heard. A device that stops asking for audio is replaced, keeping the state and the position.
 /// </remarks>
 public sealed class AudioEngine : IAsyncDisposable
 {
@@ -58,9 +58,17 @@ public sealed class AudioEngine : IAsyncDisposable
     private static readonly TimeSpan MonitorInterval = TimeSpan.FromMilliseconds(10);
     private static readonly TimeSpan FadeOutWait = TimeSpan.FromMilliseconds(100);
 
+    // A started device calls continuously. One that has not for this many monitor ticks (a second or so) is replaced.
+    // Ticks rather than time, so that a suspended process does not count. The wait leaves an audio system that moves
+    // the stream by itself, stopping it to do so, to finish.
+    private const int SilentTicksBeforeReplacing = 100;
+    private const int Replacements = 5; // in a row with no callback, before the engine faults
+
     private readonly AudioFormat _format;
     private readonly IAudioOutputBackend _output;
-    private readonly IAudioOutputDevice _device;
+    private readonly string? _deviceId;
+    private readonly int _periodFrames;
+    private readonly Lock _deviceGate = new(); // for GetDiagnostics, which does not take _commands
     private readonly PcmRingBuffer _ring;
     private readonly AudioPipeline _pipeline;
     private readonly OutputSafetyStage _safety;
@@ -77,7 +85,11 @@ public sealed class AudioEngine : IAsyncDisposable
     private long _generation;
     private long _startFrame;
     private bool _deviceRunning;
-    private volatile bool _deviceLost;
+    private volatile IAudioOutputDevice? _device; // null after a device could not be replaced
+    private AudioOutputStats _replacedStats;
+    private long _callbacksSeen;
+    private int _silentTicks;
+    private int _replacements;
     private WorkerFailure? _workerFailure;
     private Exception? _reportedRenderFailure;
     private volatile bool _disposed;
@@ -93,6 +105,8 @@ public sealed class AudioEngine : IAsyncDisposable
     {
         _format = format;
         _output = output;
+        _deviceId = deviceId;
+        _periodFrames = periodFrames;
         _pipeline = new AudioPipeline(format, periodFrames);
         _safety = new OutputSafetyStage(format);
 
@@ -138,6 +152,12 @@ public sealed class AudioEngine : IAsyncDisposable
     /// </summary>
     public event EventHandler<AudioErrorEventArgs>? Error;
 
+    /// <summary>
+    /// Audio now goes to another device, or to the same one opened again: the audio system moved the stream, or the
+    /// engine replaced a device that stopped. Playback carries on. One change may raise this more than once.
+    /// </summary>
+    public event EventHandler? DeviceChanged;
+
     public AudioEngineState State => _state;
 
     /// <summary>What every source is converted to and every processor sees. Fixed for the engine's life.</summary>
@@ -182,7 +202,7 @@ public sealed class AudioEngine : IAsyncDisposable
             if (_state == AudioEngineState.Stopped || generation != Volatile.Read(ref _generation))
                 return ToTime(start);
 
-            return ToTime(Math.Max(start, rendered - _safety.LatencyFrames - _device.LatencyFrames));
+            return ToTime(Math.Max(start, rendered - _safety.LatencyFrames - (_device?.LatencyFrames ?? 0)));
         }
     }
 
@@ -199,7 +219,9 @@ public sealed class AudioEngine : IAsyncDisposable
     public AudioDiagnostics GetDiagnostics()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var output = _device.GetStats();
+        AudioOutputStats output;
+        lock (_deviceGate)
+            output = _device is { } device ? Combine(_replacedStats, device.GetStats()) : _replacedStats;
 
         // The reader's position first: the writer's only grows, so the difference cannot come out negative.
         var read = _ring.ReadPosition;
@@ -363,12 +385,15 @@ public sealed class AudioEngine : IAsyncDisposable
         // only after the device has returned from disposing: no callback runs then. If it cannot say it has stopped,
         // the processors are left alone. The worker's disposal joins its thread.
         List<Exception>? failures = null;
-        var deviceStopped = Release(_device, ref failures);
+        var device = _device;
+        var deviceStopped = device is null || Release(device, ref failures);
         Release(_worker, ref failures);
         if (deviceStopped)
             Release(_pipeline, ref failures);
 
-        _device.Notified -= OnDeviceNotified;
+        if (device is not null)
+            device.Notified -= OnDeviceNotified;
+
         Release(_output, ref failures);
 
         _events.Writer.Complete();
@@ -474,8 +499,18 @@ public sealed class AudioEngine : IAsyncDisposable
         if (_deviceRunning)
             return;
 
-        _device.Start();
+        try
+        {
+            (_device ?? throw new AudioBackendException("No output device is open.")).Start();
+        }
+        catch (AudioBackendException)
+        {
+            // It may have gone while it was stopped. If a new one will not do either, this throws.
+            ReplaceDevice().Start();
+        }
+
         _deviceRunning = true;
+        _silentTicks = 0;
     }
 
     private void StopDevice()
@@ -483,8 +518,95 @@ public sealed class AudioEngine : IAsyncDisposable
         if (!_deviceRunning)
             return;
 
-        _device.Stop();
+        _device?.Stop();
         _deviceRunning = false;
+    }
+
+    /// <summary>Closes the device and opens the chosen one again, or the default if that one cannot be opened.</summary>
+    private IAudioOutputDevice ReplaceDevice()
+    {
+        // Closed first: two devices must never render at once.
+        CloseDevice();
+
+        IAudioOutputDevice device;
+        try
+        {
+            device = _output.Open(_deviceId, _format, _periodFrames, _renderer);
+        }
+        catch (AudioBackendException) when (_deviceId is not null)
+        {
+            device = _output.Open(null, _format, _periodFrames, _renderer);
+        }
+
+        device.Notified += OnDeviceNotified;
+        _device = device;
+        Enqueue(() => DeviceChanged?.Invoke(this, EventArgs.Empty));
+        return device;
+    }
+
+    private void CloseDevice()
+    {
+        IAudioOutputDevice? old;
+        lock (_deviceGate)
+        {
+            old = _device;
+            if (old is null)
+                return;
+
+            _replacedStats = Combine(_replacedStats, old.GetStats());
+            _device = null;
+        }
+
+        old.Notified -= OnDeviceNotified;
+        old.Dispose();
+    }
+
+    private static AudioOutputStats Combine(AudioOutputStats before, AudioOutputStats now) => new(
+        before.Callbacks + now.Callbacks,
+        before.Frames + now.Frames,
+        before.LateCallbacks + now.LateCallbacks,
+        before.LongestGap > now.LongestGap ? before.LongestGap : now.LongestGap,
+        before.LongestCallback > now.LongestCallback ? before.LongestCallback : now.LongestCallback,
+        now.BufferDuration);
+
+    /// <summary>Replaces a started device that has stopped calling; faults when that does not help.</summary>
+    private void CheckDevice()
+    {
+        var callbacks = _renderer.Callbacks;
+        if (callbacks != _callbacksSeen)
+        {
+            _callbacksSeen = callbacks;
+            _silentTicks = 0;
+            _replacements = 0;
+            return;
+        }
+
+        if (++_silentTicks < SilentTicksBeforeReplacing)
+            return;
+
+        _silentTicks = 0;
+        Exception failure = new AudioBackendException("The output device stopped, and opening it again did not help.");
+        if (++_replacements <= Replacements)
+        {
+            try
+            {
+                ReplaceDevice().Start();
+                return;
+            }
+            catch (AudioBackendException exception)
+            {
+                if (_replacements < Replacements)
+                    return; // there may be a device by the next time
+
+                failure = exception;
+            }
+        }
+
+        _replacements = 0;
+        _deviceRunning = false;
+        CloseDevice();
+        if (_state is not (AudioEngineState.Closed or AudioEngineState.Faulted))
+            Fault(failure);
     }
 
     private void Fault(Exception exception)
@@ -508,10 +630,12 @@ public sealed class AudioEngine : IAsyncDisposable
 
     // Monitor: notices what the audio and decoder threads cannot say for themselves ------------------------------
 
+    // "Lost" is not acted on: an audio system that moves a stream stops it first and says the same. CheckDevice sees
+    // whether it came back.
     private void OnDeviceNotified(object? sender, AudioDeviceNotificationEventArgs e)
     {
-        if (e.Kind == AudioDeviceNotification.Lost)
-            _deviceLost = true;
+        if (e.Kind == AudioDeviceNotification.Rerouted)
+            Enqueue(() => DeviceChanged?.Invoke(this, EventArgs.Empty));
     }
 
     private async Task MonitorAsync()
@@ -549,6 +673,9 @@ public sealed class AudioEngine : IAsyncDisposable
         if (_disposed)
             return;
 
+        if (_deviceRunning)
+            CheckDevice();
+
         // Nothing is rendering when the device is stopped, so retired processors can go. Not when paused: playback
         // continues where it left off, and they still have to fade out there.
         _pipeline.Collect(quiescent: !_deviceRunning && _state != AudioEngineState.Paused);
@@ -567,13 +694,6 @@ public sealed class AudioEngine : IAsyncDisposable
                 Fault(failure.Exception);
                 state = AudioEngineState.Faulted;
             }
-        }
-
-        if (_deviceLost && state != AudioEngineState.Closed)
-        {
-            _deviceLost = false;
-            Fault(new AudioBackendException("The output device was lost."));
-            state = AudioEngineState.Faulted;
         }
 
         if (_renderer.Failure is { } renderFailure && !ReferenceEquals(renderFailure, _reportedRenderFailure))

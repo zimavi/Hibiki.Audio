@@ -345,37 +345,108 @@ public sealed class AudioEngineTests : IAsyncLifetime
         await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
         await Eventually(() => !Device.Running);
         Device.FailStart = true;
+        _backend.FailOpen = true;
 
         await Assert.ThrowsAsync<AudioBackendException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal(AudioEngineState.Stopped, _engine.State);
-        Device.FailStart = false;
+        _backend.FailOpen = false;
         await _engine.PlayAsync(TestContext.Current.CancellationToken);
         Assert.Equal(AudioEngineState.Playing, _engine.State);
     }
 
     [Fact]
-    public async Task A_lost_device_faults_the_engine()
+    public async Task A_device_that_will_not_start_again_is_replaced()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await Eventually(() => !Device.Running);
+        var first = Device;
+        first.FailStart = true;
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotSame(first, Device);
+        Assert.True(first.Disposed);
+        Assert.True(Device.Running);
+    }
+
+    [Fact]
+    public async Task A_device_that_stops_asking_for_audio_is_replaced_and_playback_goes_on()
+    {
+        var changes = 0;
+        _engine.DeviceChanged += (_, _) => Interlocked.Increment(ref changes);
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromSeconds(0.1), "playback");
+        var first = Device;
+
+        first.Notify(AudioDeviceNotification.Lost);
+        first.Stalled = true;
+        var before = _engine.RenderedPosition;
+
+        await Eventually(() => Device != first && Device.Running && Volatile.Read(ref changes) == 1, "the new device");
+        await Eventually(() => _engine.RenderedPosition > before + TimeSpan.FromSeconds(0.1), "playback to go on");
+        Assert.True(first.Disposed);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task A_device_that_cannot_be_replaced_faults_the_engine()
     {
         await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
         await _engine.PlayAsync(TestContext.Current.CancellationToken);
 
-        Device.Notify(AudioDeviceNotification.Lost);
+        _backend.FailOpen = true;
+        Device.Stalled = true;
 
         await InState(AudioEngineState.Faulted);
-        Assert.IsType<AudioBackendException>(Assert.Single(_errors));
+        await Eventually(() => _errors.Count == 1, "the error");
+        Assert.IsType<AudioBackendException>(_errors[0]);
+        _engine.GetDiagnostics(); // with no device open
+
+        _backend.FailOpen = false;
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        Assert.True(Device.Running);
     }
 
     [Fact]
-    public async Task A_rerouted_device_changes_nothing()
+    public async Task When_the_chosen_device_is_gone_the_default_takes_over()
     {
+        var backend = new VirtualOutputBackend();
+        await using var engine = new AudioEngineBuilder().UseOutput(backend, "headphones").Build();
+        await engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        backend.Missing = "headphones";
+        backend.Device!.Stalled = true;
+
+        await Eventually(() => backend.Opened.Count == 2, "the new device");
+        Assert.Equal(["headphones", null], backend.Opened);
+        Assert.Equal(AudioEngineState.Playing, engine.State);
+    }
+
+    [Fact]
+    public async Task A_stream_moved_by_the_audio_system_is_only_reported()
+    {
+        var changes = 0;
+        _engine.DeviceChanged += (_, _) => Interlocked.Increment(ref changes);
         await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
         await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        var first = Device;
 
-        Device.Notify(AudioDeviceNotification.Rerouted);
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        // The way miniaudio does it: stop (which it reports as lost), move, start again.
+        first.Notify(AudioDeviceNotification.Lost);
+        first.Stalled = true;
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        first.Stalled = false;
+        first.Notify(AudioDeviceNotification.Rerouted);
 
+        await Eventually(() => Volatile.Read(ref changes) == 1, "the event");
+        Assert.Same(first, Device);
         Assert.Equal(AudioEngineState.Playing, _engine.State);
+        Assert.Empty(_errors);
     }
 
     [Fact]

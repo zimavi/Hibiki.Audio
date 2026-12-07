@@ -53,8 +53,9 @@ public readonly record struct AudioOutputStats(
     TimeSpan BufferDuration);
 
 /// <summary>
-/// An open output device. Dispose stops it and returns once no callback is running; it must not be called from the
-/// renderer or from a notification.
+/// An open output device. Once started it calls the renderer continuously: the engine takes one that stops doing so for
+/// lost and replaces it, whether or not it says anything. Dispose stops it and returns once no callback is running; it
+/// must not be called from the renderer or from a notification.
 /// </summary>
 public interface IAudioOutputDevice : IDisposable
 {
