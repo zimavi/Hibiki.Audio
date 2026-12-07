@@ -24,12 +24,13 @@ The native libraries are not in the repository and have to be built first: `scri
 dotnet build Hibiki.Audio.slnx
 dotnet test --project Hibiki.Audio.Tests/Hibiki.Audio.Tests.csproj
 dotnet test --project Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj   # needs the native libraries
+dotnet run -c Release --project Hibiki.Audio.Benchmarks -- --filter '*'   # ring, pipeline and audio callback; takes a while
 ```
 
 ## Trying it
 
-With the native libraries built, this plays a file and prints the keys: play/pause, seek, volume, a few crude effects to
-switch on and off, and a line of diagnostics.
+With the native libraries built, this plays a file and prints the keys: play/pause, seek, volume, the output device, a few
+crude effects to switch on and off, and a line of diagnostics.
 
 ```
 dotnet run --project Hibiki.Audio.Player -c Release -- "path/to/song.flac"
