@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
+# The oldest macOS the libraries run on; has to be set before project().
+set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version")
 project(HibikiAudioNative C)
 
 # Static C runtime on Windows, so the library needs no Visual C++ redistributable.
@@ -13,7 +15,7 @@ target_include_directories(hibiki_miniaudio PUBLIC shim PRIVATE third_party/mini
 
 # Device I/O only; decoding is FFmpeg's job. Only the modern audio systems: WASAPI on Windows, PulseAudio and ALSA on
 # Linux, CoreAudio on macOS (a null device is always there for tests). Backends are loaded at run time, so none is
-# a link-time dependency.
+# a link-time dependency, except on macOS.
 target_compile_definitions(hibiki_miniaudio PRIVATE
     MA_NO_DECODING MA_NO_ENCODING MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_RESOURCE_MANAGER MA_NO_GENERATION
     MA_NO_WINMM MA_NO_DSOUND MA_NO_JACK MA_NO_OSS MA_NO_AUDIO4 MA_NO_SNDIO
@@ -21,6 +23,12 @@ target_compile_definitions(hibiki_miniaudio PRIVATE
 
 if(UNIX AND NOT APPLE)
     target_link_libraries(hibiki_miniaudio PRIVATE m dl pthread)
+endif()
+if(APPLE)
+    # An application that loads the frameworks at run time can fail Apple's notarization; they are on every Mac.
+    target_compile_definitions(hibiki_miniaudio PRIVATE MA_NO_RUNTIME_LINKING)
+    target_link_libraries(hibiki_miniaudio PRIVATE
+        "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
 endif()
 
 if(MSVC)

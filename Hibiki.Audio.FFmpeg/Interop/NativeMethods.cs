@@ -18,14 +18,17 @@ internal static unsafe partial class NativeMethods
     // found by the system's loader. Anything else is left to the runtime's own probing.
     static NativeMethods() => NativeLibrary.SetDllImportResolver(typeof(NativeMethods).Assembly, static (name, _, _) =>
     {
-        var file = OperatingSystem.IsWindows() ? "hibiki_ffmpeg.dll" : "libhibiki_ffmpeg.so";
+        var file = OperatingSystem.IsWindows() ? "hibiki_ffmpeg.dll"
+            : OperatingSystem.IsMacOS() ? "libhibiki_ffmpeg.dylib"
+            : "libhibiki_ffmpeg.so";
         var path = Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeFolder, "native", file);
         return name == Library && File.Exists(path) && NativeLibrary.TryLoad(path, out var handle) ? handle : 0;
     });
 
     /// <summary>The folder name used under <c>runtimes</c>, such as win-x64.</summary>
     public static string RuntimeFolder =>
-        $"{(OperatingSystem.IsWindows() ? "win" : "linux")}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
+        $"{(OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux")}-"
+        + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
 
     [LibraryImport(Library, EntryPoint = "hbk_ff_abi_version")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

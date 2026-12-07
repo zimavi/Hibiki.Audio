@@ -100,7 +100,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
         // The device ran to take up the new source and is stopped once that is done.
         await Eventually(() => !Device.Running, "the idle device to stop");
         Assert.Equal(1, Device.Starts);
-        Assert.Equal("Closed>Stopped", Events());
+        await Eventually(() => Events() == "Closed>Stopped", "the event");
     }
 
     [Fact]
@@ -185,6 +185,8 @@ public sealed class AudioEngineTests : IAsyncLifetime
         await _engine.CloseAsync(TestContext.Current.CancellationToken);
         await _engine.CloseAsync(TestContext.Current.CancellationToken);
 
+        // Events come later, on a thread of their own; disposing waits for the last, so none can be missed.
+        await _engine.DisposeAsync();
         Assert.Equal("Closed>Stopped, Stopped>Playing, Playing>Closed", Events());
     }
 
@@ -223,23 +225,41 @@ public sealed class AudioEngineTests : IAsyncLifetime
     [Fact]
     public async Task Seeking_moves_the_position_in_every_state_without_changing_it()
     {
-        await _engine.OpenAsync(Tone(length: 480000), TestContext.Current.CancellationToken);
+        // The virtual device runs faster than real time. Observe where each generation actually starts,
+        // rather than imposing an upper bound on how far playback can get before the test resumes.
+        long generation = -1;
+        long firstStart = -1, secondStart = -1;
+        using var tap = _engine.Pipeline.RegisterTap(Pipeline.AudioPipelineStage.Input, (_, in context) =>
+        {
+            if (context.StreamGeneration == generation)
+                return;
+
+            generation = context.StreamGeneration;
+            if (Interlocked.Read(ref firstStart) == -1)
+                Interlocked.Exchange(ref firstStart, context.FramePosition);
+            else
+                Interlocked.CompareExchange(ref secondStart, context.FramePosition, -1);
+        });
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
 
         await _engine.SeekAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.Equal((AudioEngineState.Stopped, TimeSpan.FromSeconds(3)), (_engine.State, _engine.Position));
 
         await _engine.PlayAsync(TestContext.Current.CancellationToken);
         await Eventually(() => _engine.Position > TimeSpan.FromSeconds(3.2), "playback from the seek");
+        Assert.Equal(3L * _engine.Format.SampleRate, Interlocked.Read(ref firstStart));
 
         await _engine.SeekAsync(TimeSpan.FromSeconds(7), TestContext.Current.CancellationToken);
         Assert.Equal(AudioEngineState.Playing, _engine.State);
         await Eventually(() => _engine.Position > TimeSpan.FromSeconds(7.1), "playback from the second seek");
-        Assert.True(_engine.Position < TimeSpan.FromSeconds(9));
+        await Eventually(() => Interlocked.Read(ref secondStart) >= 0, "the second generation to render");
+        Assert.Equal(7L * _engine.Format.SampleRate, Interlocked.Read(ref secondStart));
 
         await _engine.PauseAsync(TestContext.Current.CancellationToken);
         await _engine.SeekAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
         Assert.Equal(AudioEngineState.Paused, _engine.State);
-        await Eventually(() => _engine.RenderedPosition < TimeSpan.FromSeconds(2) && _engine.RenderedPosition >= TimeSpan.FromSeconds(1), "the paused seek to be taken up");
+        await Eventually(() => _engine.RenderedPosition == TimeSpan.FromSeconds(1), "the paused seek to be taken up");
+        Assert.Equal(TimeSpan.FromSeconds(1), _engine.Position);
         Assert.Empty(_errors);
     }
 
@@ -318,6 +338,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
         await _engine.PlayAsync(TestContext.Current.CancellationToken);
         await InState(AudioEngineState.Faulted);
         await Eventually(() => !Device.Running, "the device to stop");
+        await Eventually(() => { lock (_errors) return _errors.Count > 0; }, "the error");
 
         Assert.Equal("damaged", Assert.Single(_errors).Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));

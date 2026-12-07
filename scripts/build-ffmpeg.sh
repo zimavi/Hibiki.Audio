@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Builds Hibiki's FFmpeg (avutil, swresample, avcodec, avformat): audio demuxers and decoders only, LGPL 2.1 or later,
-# no network; then the hibiki_ffmpeg wrapper over it, and runs the wrapper's test. Runs on Linux, WSL included, and
-# builds for linux-x64 and, cross-compiling with mingw-w64, win-x64. The Windows test runs only under WSL.
+# no network; then the hibiki_ffmpeg wrapper over it, and runs the wrapper's test. On Linux, WSL included, it builds
+# for linux-x64 and, cross-compiling with mingw-w64, win-x64 (that test runs only under WSL). On an Apple Silicon Mac
+# it builds for osx-arm64, for macOS 15 and later.
 #
-#   scripts/build-ffmpeg.sh [linux-x64] [win-x64]      both when none is named
+#   scripts/build-ffmpeg.sh [linux-x64] [win-x64] [osx-arm64]      all that this machine builds when none is named
 #
-# Needs gcc, make, nasm, pkg-config, curl and xz, and mingw-w64 for win-x64. The libraries are copied to
+# Needs make, curl and xz; on Linux also gcc, nasm and pkg-config, and mingw-w64 for win-x64; on macOS the Xcode command
+# line tools. The libraries are copied to
 # Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/runtimes/<rid>/native (git-ignored). Source, objects and the installed
 # headers stay under HIBIKI_FFMPEG_WORK (default ~/.cache/hibiki-ffmpeg), which in WSL is much faster than /mnt.
 # A linux-x64 library needs the glibc of the machine that built it, or a newer one.
@@ -33,12 +35,17 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="${HIBIKI_FFMPEG_WORK:-$HOME/.cache/hibiki-ffmpeg}"
 archive="$work/download/ffmpeg-$version.tar.xz"
 
-targets=("$@")
-[ ${#targets[@]} -gt 0 ] || targets=(linux-x64 win-x64)
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) buildable=(osx-arm64) ;;
+    Linux-*) buildable=(linux-x64 win-x64) ;;
+    *) echo "FFmpeg is built on Linux or an Apple Silicon Mac, not $(uname -s) $(uname -m)" >&2; exit 1 ;;
+esac
+targets=("${buildable[@]}")
+[ $# -eq 0 ] || targets=("$@")
 for rid in "${targets[@]}"; do
-    case $rid in
-        linux-x64 | win-x64) ;;
-        *) echo "Unknown target: $rid (linux-x64 or win-x64)" >&2; exit 1 ;;
+    case " ${buildable[*]} " in
+        *" $rid "*) ;;
+        *) echo "Unknown target: $rid (this machine builds ${buildable[*]})" >&2; exit 1 ;;
     esac
 done
 
@@ -52,12 +59,18 @@ join() {
     echo "$*"
 }
 
+upper() {
+    echo "$1" | tr '[:lower:]' '[:upper:]'
+}
+
 if [ ! -f "$archive" ]; then
     mkdir -p "$work/download"
     curl -fsSL --proto '=https' -o "$archive.part" "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
     mv "$archive.part" "$archive"
 fi
-echo "$sha256  $archive" | sha256sum --check --quiet || fail "checksum mismatch, delete $archive and look into why"
+# macOS has shasum where Linux has sha256sum.
+actual="$( (command -v sha256sum >/dev/null && sha256sum "$archive" || shasum -a 256 "$archive") | cut -d' ' -f1)"
+[ "$actual" = "$sha256" ] || fail "checksum mismatch, delete $archive and look into why"
 
 rm -rf "$work/src"
 mkdir -p "$work/src"
@@ -93,6 +106,11 @@ for rid in "${targets[@]}"; do
                 --enable-w32threads --extra-ldflags=-static-libgcc
             )
             ;;
+        osx-arm64)
+            export MACOSX_DEPLOYMENT_TARGET=15.0 # read by the compiler and the linker, here and for the wrapper below
+            # So that the libraries find each other in the folder they are in.
+            options+=(--enable-pthreads --install-name-dir=@loader_path)
+            ;;
     esac
 
     cd "$build"
@@ -103,16 +121,16 @@ for rid in "${targets[@]}"; do
     grep -q '#define HAVE_THREADS 1' config.h || fail "built without threads"
     grep -q '#define CONFIG_NETWORK 0' config.h || fail "built with network support"
     for name in "${demuxers[@]}"; do
-        grep -q "#define CONFIG_${name^^}_DEMUXER 1" config_components.h || fail "demuxer $name is missing"
+        grep -q "#define CONFIG_$(upper "$name")_DEMUXER 1" config_components.h || fail "demuxer $name is missing"
     done
     for name in "${decoders[@]}"; do
-        grep -q "#define CONFIG_${name^^}_DECODER 1" config_components.h || fail "decoder $name is missing"
+        grep -q "#define CONFIG_$(upper "$name")_DECODER 1" config_components.h || fail "decoder $name is missing"
     done
     for name in "${parsers[@]}"; do
-        grep -q "#define CONFIG_${name^^}_PARSER 1" config_components.h || fail "parser $name is missing"
+        grep -q "#define CONFIG_$(upper "$name")_PARSER 1" config_components.h || fail "parser $name is missing"
     done
 
-    make -j"$(nproc)"
+    make -j"$(getconf _NPROCESSORS_ONLN)"
     make install DESTDIR="$install"
     cd "$root"
 
@@ -142,6 +160,16 @@ for rid in "${targets[@]}"; do
                     fail "$library needs the above mingw runtime DLL"
             done
             ;;
+        osx-arm64)
+            # One real file per library, under the name the others ask for: packages do not keep symbolic links.
+            for library in "$install"/hibiki/lib/lib*-hibiki.dylib; do
+                name="$(otool -D "$library" | tail -n 1)"
+                case $name in
+                    @loader_path/*) cp -L "$library" "$target/${name#@loader_path/}" ;;
+                    *) fail "$library is named $name" ;;
+                esac
+            done
+            ;;
     esac
     # The wrapper and its test, with the same compiler.
     native="$root/Hibiki.Audio.Native"
@@ -159,6 +187,21 @@ for rid in "${targets[@]}"; do
                 -o "$target/libhibiki_ffmpeg.so" "${ffmpeg[@]}" '-Wl,-rpath,$ORIGIN'
             gcc "${flags[@]}" "$native/tests/ffmpeg_smoke.c" -o "$test/ffmpeg_smoke" \
                 -L"$target" -lhibiki_ffmpeg -lm "-Wl,-rpath,$target" "-Wl,-rpath-link,$target"
+            (cd "$test" && ./ffmpeg_smoke) || fail "the wrapper's test failed"
+            ;;
+        osx-arm64)
+            clang "${flags[@]}" -dynamiclib -fvisibility=hidden -Wl,-x -install_name @rpath/libhibiki_ffmpeg.dylib \
+                "$native/shim/hibiki_ffmpeg.c" -o "$target/libhibiki_ffmpeg.dylib" "${ffmpeg[@]}"
+            for library in "$target"/*.dylib; do
+                # The first line is the file, the second the library's own name; the rest is what it needs.
+                otool -L "$library" | tail -n +3 | awk '{print $1}' |
+                    grep -Ev '^(@loader_path/|/usr/lib/|/System/Library/)' &&
+                    fail "$library needs the above, which a user may not have"
+                # Not grep -q: it stops reading at the match, which pipefail would take for a failure.
+                otool -l "$library" | grep 'minos 15\.0' >/dev/null || fail "$library is not built for macOS 15"
+            done
+            clang "${flags[@]}" "$native/tests/ffmpeg_smoke.c" -o "$test/ffmpeg_smoke" \
+                -L"$target" -lhibiki_ffmpeg -lm "-Wl,-rpath,$target"
             (cd "$test" && ./ffmpeg_smoke) || fail "the wrapper's test failed"
             ;;
         win-x64)

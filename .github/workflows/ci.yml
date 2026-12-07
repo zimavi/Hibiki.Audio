@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false # one platform failing must not hide the others
       matrix:
-        os: [ ubuntu-22.04, windows-latest ]
+        os: [ ubuntu-22.04, windows-latest, macos-15 ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -35,7 +35,7 @@ jobs:
 
       - run: dotnet test --project Hibiki.Audio.Tests/Hibiki.Audio.Tests.csproj -c Release --no-build
 
-  # FFmpeg and the wrapper over it, for linux-x64 and, cross-compiled, win-x64. Built on the oldest Ubuntu supported,
+  # FFmpeg and the wrapper over it, for linux-x64 and, cross-compiled, win-x64 (macOS builds its own, below). Built on the oldest Ubuntu supported,
   # which sets the glibc the Linux libraries need. Runs the wrapper's test on Linux; the Windows one is only compiled.
   ffmpeg:
     runs-on: ubuntu-22.04
@@ -58,7 +58,7 @@ jobs:
 
   # The miniaudio wrapper, built with the platform's own compiler, and both managed backends on top of the native
   # libraries. Tests use miniaudio's null device: no sound hardware. (The test that opens the real device skips without
-  # HIBIKI_REAL_AUDIO.)
+  # HIBIKI_REAL_AUDIO.) macos-15 is Apple Silicon and the oldest macOS the libraries are built for.
   native:
     name: native ${{ matrix.os }}
     needs: ffmpeg
@@ -72,8 +72,11 @@ jobs:
           - os: windows-latest
             rid: win-x64
             script: pwsh scripts/build-native.ps1
+          - os: macos-15
+            rid: osx-arm64
+            script: bash scripts/build-native.sh
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -84,10 +87,15 @@ jobs:
       # Configures, builds, runs the C tests and copies the library into runtimes/<rid>/native.
       - run: ${{ matrix.script }}
 
-      - uses: actions/download-artifact@v8
+      - if: runner.os != 'macOS'
+        uses: actions/download-artifact@v8
         with:
           name: ffmpeg
           path: Hibiki.Audio.Native
+
+      # FFmpeg, the wrapper over it and the wrapper's test.
+      - if: runner.os == 'macOS'
+        run: bash scripts/build-ffmpeg.sh
 
       - if: runner.os == 'Windows'
         working-directory: Hibiki.Audio.Native/build/ffmpeg-win-x64
