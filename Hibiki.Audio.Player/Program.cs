@@ -12,7 +12,7 @@ const string Usage = "Usage: Hibiki.Audio.Player <audio file>";
 const string Keys = """
     space  play / pause          left, right  back / forward 5 s     up, down  volume
     1      low-pass on / off     2  echo on / off                    3         left side only on / off
-    0      all effects off at once   s  stop   h  these keys         q         quit
+    0      all effects off at once   s  stop   d  next output device h  these keys   q  quit
     """;
 
 if (args is not [var path] || path is "-h" or "--help")
@@ -30,13 +30,14 @@ if (args is not [var path] || path is "-h" or "--help")
 var active = new IAudioRegistration?[effects.Length];
 var messages = new ConcurrentQueue<string>(); // events come on another thread; only the loop below writes
 var quit = false;
+var devicePick = 0; // 0 is the system default, then the devices in the order listed
 var width = 0;
 
 try
 {
     await using var engine = new AudioEngineBuilder().UseMiniaudio().UseFFmpeg().Build();
     engine.Error += (_, e) => messages.Enqueue($"error: {e.Exception.Message}");
-    engine.DeviceChanged += (_, _) => messages.Enqueue("the output device changed");
+    engine.DeviceChanged += (_, _) => messages.Enqueue(Output(engine));
     var interactive = !Console.IsInputRedirected;
     engine.Ended += (_, _) => messages.Enqueue(interactive ? "end of file; space plays it again" : "end of file");
     await engine.OpenAsync(AudioSource.FromFile(path));
@@ -47,6 +48,7 @@ try
         + (info.BitsPerSample is { } bits ? $", {bits} bit" : "")
         + (info.BitRate is { } rate ? $", {rate / 1000} kbit/s" : ""));
 
+    Console.WriteLine(Output(engine));
     Console.WriteLine(interactive ? Keys : "No keyboard: playing the file once.");
     Console.CancelKeyPress += (_, e) => (e.Cancel, quit) = (true, true);
     await engine.PlayAsync();
@@ -59,7 +61,8 @@ try
             {
                 await Handle(engine, Console.ReadKey(intercept: true));
             }
-            catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or IOException)
+            catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or IOException
+                or AudioBackendException)
             {
                 messages.Enqueue($"error: {exception.Message}");
             }
@@ -110,6 +113,11 @@ async Task Handle(AudioEngine engine, ConsoleKeyInfo key)
         case ConsoleKey.Q or ConsoleKey.Escape:
             quit = true;
             break;
+        case ConsoleKey.D:
+            var devices = engine.GetDevices();
+            devicePick = (devicePick + 1) % (devices.Count + 1);
+            await engine.SetDeviceAsync(devicePick == 0 ? null : devices[devicePick - 1].Id);
+            break;
         case ConsoleKey.H:
             WriteLine(Keys);
             break;
@@ -141,6 +149,12 @@ void Toggle(AudioEngine engine, int index)
         active[index] = engine.Pipeline.Register(effects[index].Stage, effects[index].Create());
     }
 }
+
+// The device buffer is the larger part of the delay between the engine and the ear.
+static string Output(AudioEngine engine) => engine.CurrentDevice is { } device
+    ? $"output: {device.Name}{(device.IsDefault ? " (system default)" : "")}, device buffer "
+        + $"{engine.GetDiagnostics().DeviceBuffer.TotalMilliseconds:0} ms"
+    : "no output device";
 
 void WriteLine(string text)
 {

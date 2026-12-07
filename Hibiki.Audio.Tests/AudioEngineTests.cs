@@ -425,6 +425,89 @@ public sealed class AudioEngineTests : IAsyncLifetime
         await Eventually(() => backend.Opened.Count == 2, "the new device");
         Assert.Equal(["headphones", null], backend.Opened);
         Assert.Equal(AudioEngineState.Playing, engine.State);
+
+        backend.Missing = null; // plugged in again: the audio does not jump back, even at the next replacement
+        backend.Device!.Stalled = true;
+        await Eventually(() => backend.Opened.Count == 3, "another device");
+        Assert.Equal(["headphones", null, null], backend.Opened);
+        Assert.True(engine.CurrentDevice!.IsDefault);
+    }
+
+    [Fact]
+    public async Task Choosing_another_device_while_playing_carries_on_there()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var changes = 0;
+        _engine.DeviceChanged += (_, _) => Interlocked.Increment(ref changes);
+        await _engine.OpenAsync(Tone(), cancellation);
+        await _engine.PlayAsync(cancellation);
+        await Eventually(() => _engine.Position > TimeSpan.FromSeconds(0.1), "playback");
+        var first = Device;
+        var before = _engine.RenderedPosition;
+
+        await _engine.SetDeviceAsync("headphones", cancellation);
+
+        var second = Device;
+        Assert.True(first.Disposed);
+        Assert.True(second.Running);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+        Assert.Equal(new AudioDeviceInfo("headphones", "headphones", false), _engine.CurrentDevice);
+        await Eventually(() => _engine.RenderedPosition > before + TimeSpan.FromSeconds(0.1), "playback to go on");
+        await Eventually(() => Volatile.Read(ref changes) == 1, "the event");
+
+        // Faded out of the old one and into the new one: no jump from sample to sample on either.
+        Assert.All(first.Captured()[^64..], sample => Assert.Equal(0, sample));
+        foreach (var captured in new[] { first.Captured(), second.Captured() })
+        {
+            var largest = 0f;
+            for (var i = 2; i < captured.Length; i++)
+                largest = Math.Max(largest, Math.Abs(captured[i] - captured[i - 2]));
+
+            Assert.InRange(largest, 0, 0.1f);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)] // cannot be opened
+    [InlineData(true)] // opens, but will not start
+    public async Task A_device_that_cannot_be_chosen_changes_nothing(bool opens)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await _engine.OpenAsync(Tone(), cancellation);
+        await _engine.PlayAsync(cancellation);
+        var first = Device;
+        if (opens)
+            _backend.Unstartable = "headphones";
+        else
+            _backend.Missing = "headphones";
+
+        await Assert.ThrowsAsync<AudioBackendException>(() => _engine.SetDeviceAsync("headphones", cancellation));
+
+        var before = _engine.RenderedPosition;
+        await Eventually(() => _engine.RenderedPosition > before + TimeSpan.FromSeconds(0.1), "playback to go on");
+        Assert.True(first.Running);
+        Assert.False(first.Disposed);
+        Assert.True(_engine.CurrentDevice!.IsDefault);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+    }
+
+    [Fact]
+    public async Task A_device_chosen_while_stopped_is_used_at_the_next_play()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await _engine.OpenAsync(Tone(), cancellation);
+        await Eventually(() => !Device.Running);
+
+        await _engine.SetDeviceAsync("headphones", cancellation);
+        var chosen = Device;
+        await _engine.SetDeviceAsync("headphones", cancellation); // again: nothing to do
+
+        Assert.Same(chosen, Device);
+        Assert.False(chosen.Running);
+        await _engine.PlayAsync(cancellation);
+        Assert.True(chosen.Running);
+        await _engine.SetDeviceAsync("", cancellation);
+        Assert.True(_engine.CurrentDevice!.IsDefault);
     }
 
     [Fact]

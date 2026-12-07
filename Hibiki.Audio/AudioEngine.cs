@@ -66,9 +66,9 @@ public sealed class AudioEngine : IAsyncDisposable
 
     private readonly AudioFormat _format;
     private readonly IAudioOutputBackend _output;
-    private readonly string? _deviceId;
+    private string? _deviceId; // the chosen device, null for the system default; changed under _deviceGate
     private readonly int _periodFrames;
-    private readonly Lock _deviceGate = new(); // for GetDiagnostics, which does not take _commands
+    private readonly Lock _deviceGate = new(); // for GetDiagnostics and CurrentDevice, which do not take _commands
     private readonly PcmRingBuffer _ring;
     private readonly AudioPipeline _pipeline;
     private readonly OutputSafetyStage _safety;
@@ -105,7 +105,7 @@ public sealed class AudioEngine : IAsyncDisposable
     {
         _format = format;
         _output = output;
-        _deviceId = deviceId;
+        _deviceId = string.IsNullOrEmpty(deviceId) ? null : deviceId;
         _periodFrames = periodFrames;
         _pipeline = new AudioPipeline(format, periodFrames);
         _safety = new OutputSafetyStage(format);
@@ -115,7 +115,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
         try
         {
-            _device = output.Open(deviceId, format, periodFrames, _renderer);
+            _device = output.Open(_deviceId, format, periodFrames, _renderer);
         }
         catch
         {
@@ -154,7 +154,8 @@ public sealed class AudioEngine : IAsyncDisposable
 
     /// <summary>
     /// Audio now goes to another device, or to the same one opened again: the audio system moved the stream, or the
-    /// engine replaced a device that stopped. Playback carries on. One change may raise this more than once.
+    /// engine replaced a device that stopped, or <see cref="SetDeviceAsync"/> chose another. Playback carries on. One
+    /// change may raise this more than once.
     /// </summary>
     public event EventHandler? DeviceChanged;
 
@@ -237,6 +238,79 @@ public sealed class AudioEngine : IAsyncDisposable
             ToTime(buffered),
             DecodedPosition,
             _pipeline.BypassedCount);
+    }
+
+    /// <summary>
+    /// Where the audio goes: the name of the device now in use, with the id that was chosen, or an empty id (and
+    /// <see cref="AudioDeviceInfo.IsDefault"/>) when following the system default. Null when no device could be opened.
+    /// Asks the audio system for the name, so read it on <see cref="DeviceChanged"/> rather than continually.
+    /// </summary>
+    public AudioDeviceInfo? CurrentDevice
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            lock (_deviceGate)
+                return _device is { } device ? new AudioDeviceInfo(_deviceId ?? "", device.Name, _deviceId is null) : null;
+        }
+    }
+
+    /// <summary>The output devices connected now.</summary>
+    public IReadOnlyList<AudioDeviceInfo> GetDevices()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _output.GetDevices();
+    }
+
+    /// <summary>
+    /// Moves the output to the device with this id, from <see cref="GetDevices"/>, or with null or "" to the system
+    /// default. State and position are kept; what is playing fades out on the old device and in on the new one.
+    /// </summary>
+    /// <remarks>
+    /// Asking for the choice already in use does nothing. Should the chosen device be lost later, the engine moves to the
+    /// system default and stays with it, even if the device comes back.
+    /// </remarks>
+    /// <exception cref="AudioBackendException">The device cannot be opened or started; nothing has changed.</exception>
+    public async Task SetDeviceAsync(string? deviceId, CancellationToken cancellationToken = default)
+    {
+        var chosen = string.IsNullOrEmpty(deviceId) ? null : deviceId;
+        using var _ = await EnterAsync(cancellationToken);
+        var old = _device;
+        if (old is not null && chosen == _deviceId)
+            return;
+
+        // Opened stopped, beside the old one: if it cannot be, nothing has happened yet.
+        var next = _output.Open(chosen, _format, _periodFrames, _renderer);
+        var playing = _renderer.Playing;
+        try
+        {
+            if (_deviceRunning)
+            {
+                // Let the sound die away: the ramp, then what the device still holds.
+                _renderer.Playing = false;
+                await WaitForSilenceAsync();
+                await Task.Delay(ToTime(old?.LatencyFrames ?? 0), CancellationToken.None);
+
+                // Stopped first: two devices must never render at once.
+                TryTo(old, device => device.Stop());
+                next.Start();
+            }
+        }
+        catch
+        {
+            next.Dispose();
+            if (_deviceRunning)
+                TryTo(old, device => device.Start()); // if it will not, CheckDevice sees no calls and replaces it
+
+            _renderer.Playing = playing;
+            throw;
+        }
+
+        CloseDevice();
+        Adopt(next, chosen);
+        _silentTicks = 0;
+        _replacements = 0;
+        _renderer.Playing = playing;
     }
 
     /// <summary>
@@ -500,9 +574,7 @@ public sealed class AudioEngine : IAsyncDisposable
         if (_deviceRunning)
         {
             NextGeneration();
-            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            while (!_renderer.IsSilent && stopwatch.Elapsed < FadeOutWait)
-                await Task.Delay(1);
+            await WaitForSilenceAsync();
         }
 
         await _worker.CloseAsync();
@@ -510,6 +582,26 @@ public sealed class AudioEngine : IAsyncDisposable
         Volatile.Write(ref _startFrame, 0);
         SetState(AudioEngineState.Closed);
         StopDevice();
+    }
+
+    private async Task WaitForSilenceAsync()
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!_renderer.IsSilent && stopwatch.Elapsed < FadeOutWait)
+            await Task.Delay(1);
+    }
+
+    // For a device that may be on its way out: failing to stop or start it is not news.
+    private static void TryTo(IAudioOutputDevice? device, Action<IAudioOutputDevice> action)
+    {
+        try
+        {
+            if (device is not null)
+                action(device);
+        }
+        catch (AudioBackendException)
+        {
+        }
     }
 
     private long NextGeneration()
@@ -548,26 +640,38 @@ public sealed class AudioEngine : IAsyncDisposable
         _deviceRunning = false;
     }
 
-    /// <summary>Closes the device and opens the chosen one again, or the default if that one cannot be opened.</summary>
+    /// <summary>Closes the device and opens the chosen one again, or, giving up that choice, the default.</summary>
     private IAudioOutputDevice ReplaceDevice()
     {
         // Closed first: two devices must never render at once.
         CloseDevice();
 
+        var chosen = _deviceId;
         IAudioOutputDevice device;
         try
         {
-            device = _output.Open(_deviceId, _format, _periodFrames, _renderer);
+            device = _output.Open(chosen, _format, _periodFrames, _renderer);
         }
-        catch (AudioBackendException) when (_deviceId is not null)
+        catch (AudioBackendException) when (chosen is not null)
         {
             device = _output.Open(null, _format, _periodFrames, _renderer);
+            chosen = null; // the choice is dropped: the audio does not jump back when the device does
         }
 
-        device.Notified += OnDeviceNotified;
-        _device = device;
-        Enqueue(() => DeviceChanged?.Invoke(this, EventArgs.Empty));
+        Adopt(device, chosen);
         return device;
+    }
+
+    private void Adopt(IAudioOutputDevice device, string? deviceId)
+    {
+        device.Notified += OnDeviceNotified;
+        lock (_deviceGate)
+        {
+            _device = device;
+            _deviceId = deviceId;
+        }
+
+        Enqueue(() => DeviceChanged?.Invoke(this, EventArgs.Empty));
     }
 
     private void CloseDevice()

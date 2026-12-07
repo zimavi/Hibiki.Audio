@@ -11,6 +11,7 @@ namespace Hibiki.Audio.Miniaudio;
 public sealed unsafe class MiniaudioOutputBackend : IAudioOutputBackend
 {
     private readonly ContextHandle _context;
+    private readonly Lock _enumeration = new(); // the list miniaudio returns is the context's, rewritten by the next call
 
     private MiniaudioOutputBackend(ContextHandle context) => _context = context;
 
@@ -48,6 +49,7 @@ public sealed unsafe class MiniaudioOutputBackend : IAudioOutputBackend
     public IReadOnlyList<AudioDeviceInfo> GetDevices()
     {
         ObjectDisposedException.ThrowIf(_context.IsClosed, this);
+        using var _ = _enumeration.EnterScope();
 
         // The count can change between asking and filling, so ask again with the room that was reported.
         var entries = new DeviceEntry[16];

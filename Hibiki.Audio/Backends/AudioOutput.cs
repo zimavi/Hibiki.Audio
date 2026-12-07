@@ -14,10 +14,15 @@ public interface IAudioRenderer
 /// <summary>An audio system: finds output devices and opens them.</summary>
 public interface IAudioOutputBackend : IDisposable
 {
-    /// <summary>The devices connected now. The system default is one of them, marked as such.</summary>
+    /// <summary>
+    /// The devices connected now. The system default is one of them, marked as such. May be called from any thread.
+    /// </summary>
     IReadOnlyList<AudioDeviceInfo> GetDevices();
 
-    /// <summary>Opens a device, stopped. The renderer is called on the device's thread once it is started.</summary>
+    /// <summary>
+    /// Opens a device, stopped. The renderer is called on the device's thread once it is started. Called while another
+    /// device is still open and running, when the engine switches; only one of them is ever started at a time.
+    /// </summary>
     /// <param name="deviceId">An id from <see cref="GetDevices"/>; null or empty for the system default.</param>
     /// <param name="format">What the renderer produces. The audio system converts it to what the device wants.</param>
     /// <param name="periodFrames">The preferred callback size. The system may call with other sizes.</param>
@@ -62,6 +67,7 @@ public interface IAudioOutputDevice : IDisposable
     /// <summary>The audio system, such as "WASAPI".</summary>
     string AudioSystem { get; }
 
+    /// <summary>The device audio goes to now, which changes if the system moves the stream.</summary>
     string Name { get; }
 
     /// <summary>What the device itself runs at, which may differ from what the renderer produces.</summary>

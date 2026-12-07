@@ -16,6 +16,7 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
     private bool _contextReferenced;
     private bool _disposed;
     private Exception? _renderFailure;
+    private readonly string _openedAs;
 
     public MiniaudioOutputDevice(ContextHandle context, string? deviceId, AudioFormat format, int periodFrames, int periods, IAudioRenderer renderer)
     {
@@ -50,7 +51,7 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
             _device = device;
             NativeMethods.GetDeviceInfo(_device, out var info);
             AudioSystem = MiniaudioOutputBackend.Text(info.Backend, 32);
-            Name = MiniaudioOutputBackend.Text(info.Name, NativeMethods.NameCapacity);
+            _openedAs = MiniaudioOutputBackend.Text(info.Name, NativeMethods.NameCapacity);
             DeviceFormat = new AudioFormat((int)info.SampleRate, (int)info.Channels);
             PeriodFrames = (int)info.PeriodFrames;
             Periods = (int)info.Periods;
@@ -66,7 +67,17 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
 
     public string AudioSystem { get; }
 
-    public string Name { get; }
+    // Asked each time: an audio system can move a stream to another device under us.
+    public string Name
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return NativeMethods.GetDeviceInfo(_device, out var info) == 0
+                ? MiniaudioOutputBackend.Text(info.Name, NativeMethods.NameCapacity)
+                : _openedAs;
+        }
+    }
 
     public AudioFormat DeviceFormat { get; }
 

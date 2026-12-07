@@ -17,6 +17,9 @@ internal sealed class VirtualOutputBackend : IAudioOutputBackend
 
     public bool FailOpen { get; set; }
 
+    /// <summary>An id that opens but will not start.</summary>
+    public string? Unstartable { get; set; }
+
     public IReadOnlyList<AudioDeviceInfo> GetDevices() => [new AudioDeviceInfo("", "Virtual", true)];
 
     public IAudioOutputDevice Open(string? deviceId, AudioFormat format, int periodFrames, IAudioRenderer renderer)
@@ -25,7 +28,11 @@ internal sealed class VirtualOutputBackend : IAudioOutputBackend
             throw new AudioBackendException("No device.");
 
         Opened.Add(deviceId);
-        return Device = new VirtualOutputDevice(format, periodFrames, renderer);
+        return Device = new VirtualOutputDevice(format, periodFrames, renderer)
+        {
+            Name = deviceId ?? "Virtual",
+            FailStart = deviceId is not null && deviceId == Unstartable,
+        };
     }
 
     public void Dispose() => Disposed = true;
@@ -68,7 +75,7 @@ internal sealed class VirtualOutputDevice(AudioFormat format, int periodFrames, 
 
     public string AudioSystem => "Virtual";
 
-    public string Name => "Virtual";
+    public string Name { get; init; } = "Virtual";
 
     public AudioFormat DeviceFormat => format;
 
