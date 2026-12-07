@@ -2,9 +2,31 @@
 
 A cross-platform audio engine for .NET: FFmpeg decoding, miniaudio output, and a managed DSP pipeline.
 
-**Status: early.** The engine, the DSP pipeline, miniaudio output and FFmpeg file decoding exist, but it has only been
-tested against a virtual device and miniaudio's silent null device. Most file formats are tested; Monkey's Audio is not. Managed streams cannot be played yet. Nothing is published as a package. See the
-[wiki](https://github.com/zimavi/Hibiki.Audio/wiki).
+**Status: early prerelease.** The API may change. Hibiki plays files and .NET streams, supports device switching,
+real-time DSP and analysis taps, and has NativeAOT smoke tests. See the [wiki](https://github.com/zimavi/Hibiki.Audio/wiki)
+for the public API, audio formats, limitations and platform details.
+
+## Installation
+
+Requires .NET 10. Supported native targets:
+
+| Runtime | Output | Minimum platform |
+|---|---|---|
+| win-x64 | WASAPI | 64-bit Windows |
+| linux-x64 | PulseAudio or ALSA | glibc 2.35 |
+| osx-arm64 | CoreAudio | macOS 15, Apple Silicon |
+
+When the prerelease is available on [NuGet.org](https://www.nuget.org/packages/Hibiki.Audio.Full), install both
+default backends and their native libraries with one command:
+
+```bash
+dotnet add package Hibiki.Audio.Full --prerelease
+```
+
+Applications that need only the engine can use `Hibiki.Audio`; choose `Hibiki.Audio.Miniaudio` and/or
+`Hibiki.Audio.FFmpeg` separately as needed. Each backend brings its respective native package and the core.
+Native libraries are selected by runtime identifier; no separate native build is necessary when consuming these packages.
+Before the first publication, use the source-build instructions below or the packages from a successful CI run.
 
 ```csharp
 using Hibiki.Audio;
@@ -12,13 +34,27 @@ using Hibiki.Audio.FFmpeg;
 using Hibiki.Audio.Miniaudio;
 
 await using var engine = new AudioEngineBuilder().UseMiniaudio().UseFFmpeg().Build();
+var finished = new TaskCompletionSource();
+engine.Ended += (_, _) => finished.TrySetResult();
+engine.Error += (_, e) => finished.TrySetException(e.Exception);
 await engine.OpenAsync(AudioSource.FromFile("song.flac"));
 await engine.PlayAsync();
+await finished.Task;
 ```
 
-The native libraries are not in the repository and have to be built first: `scripts/build-native.ps1` (Windows) or
-`scripts/build-native.sh` for output, and `scripts/build-ffmpeg.sh` (Linux or WSL) for decoding. See
-[Hibiki.Audio.Native](Hibiki.Audio.Native/README.md).
+## Building from source
+
+The native libraries are not in the Git repository. Build them for your platform before running the player or native
+integration tests.
+
+| Platform | Output library | FFmpeg |
+|---|---|---|
+| Windows | `pwsh scripts/build-native.ps1` | `wsl bash scripts/build-ffmpeg.sh win-x64` |
+| Linux | `bash scripts/build-native.sh` | `bash scripts/build-ffmpeg.sh linux-x64` |
+| macOS (Apple Silicon) | `bash scripts/build-native.sh` | `bash scripts/build-ffmpeg.sh osx-arm64` |
+
+See [native build instructions](https://github.com/zimavi/Hibiki.Audio/tree/master/Hibiki.Audio.Native)
+for the required tools. The FFmpeg build verifies a pinned source archive checksum.
 
 ```
 dotnet build Hibiki.Audio.slnx
@@ -47,6 +83,13 @@ crude effects to switch on and off, and a line of diagnostics.
 ```
 dotnet run --project Hibiki.Audio.Player -c Release -- "path/to/song.flac"
 ```
+
+## Packages and releases
+
+See [packaging and releasing](https://github.com/zimavi/Hibiki.Audio/wiki/Packaging-and-Releasing) for the package
+layout, versioning and native assets, and [RELEASING.md](https://github.com/zimavi/Hibiki.Audio/blob/master/RELEASING.md)
+for maintainers. FFmpeg's corresponding source, build records and licenses are provided in its native package and
+the GitHub release assets; see [native licensing](https://github.com/zimavi/Hibiki.Audio/blob/master/Hibiki.Audio.Native/LICENSING.md).
 
 ## Garbage collection and the audio callback
 
@@ -100,4 +143,4 @@ Not measured: Linux over a long run, a real application, and `SustainedLowLatenc
 - **Measure your own application.** `Hibiki.Audio.DropoutTest` takes the load as options (`--help`), and
   `scripts/dropout-sweep.ps1` and `scripts/gc-compare.ps1` compare buffer sizes and GC modes.
 
-Licensed under [Apache-2.0](LICENSE.txt). Third-party components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Licensed under [Apache-2.0](https://github.com/zimavi/Hibiki.Audio/blob/master/LICENSE.txt). Third-party components: [THIRD-PARTY-NOTICES.md](https://github.com/zimavi/Hibiki.Audio/blob/master/THIRD-PARTY-NOTICES.md).

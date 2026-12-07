@@ -24,10 +24,15 @@ The native package includes the exact upstream source archive at
 source/ffmpeg-9.0.3.tar.xz, its LGPL license at licenses/FFmpeg/COPYING.LGPLv2.1,
 the build script, the wrapper and its C smoke test, and the configure command
 and compiler information for each of win-x64, linux-x64 and osx-arm64.
-The same corresponding source and build records are to accompany native
+The same corresponding source and build records accompany native
 binary releases on https://github.com/zimavi/Hibiki.Audio/releases.
 
-To rebuild from the package, extract its source/ directory to a writable
+For a GitHub release, download the FFmpeg Native build ZIP and the matching
+versioned source tarball; extract the ZIP, then copy the tarball into the
+source/ directory and restore its upstream name, ffmpeg-9.0.3.tar.xz.
+The SHA256SUMS.txt manifest covers both files.
+
+To rebuild from either distribution, extract its source/ directory to a writable
 working directory, retaining its layout. In that directory, create a work
 folder, place the bundled archive in its download/ subdirectory and run:
 

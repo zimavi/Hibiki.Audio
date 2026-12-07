@@ -26,13 +26,15 @@ Everything built lands in `build/<name>/out`.
 ## FFmpeg
 
 ```
-bash scripts/build-ffmpeg.sh              # on Linux
+bash scripts/build-ffmpeg.sh              # on Linux: Linux and Windows
 wsl bash scripts/build-ffmpeg.sh          # from Windows, in the repository folder
+bash scripts/build-ffmpeg.sh osx-arm64    # on an Apple Silicon Mac
 ```
 
 Builds FFmpeg 9.0.3 for linux-x64 and, cross-compiled with mingw-w64, win-x64, then the `hibiki_ffmpeg` wrapper with the
 same compilers, and runs `tests/ffmpeg_smoke.c` (the Windows one only under WSL). Needs gcc, make, nasm, pkg-config,
-curl, xz and mingw-w64. The source is downloaded from ffmpeg.org and checked against the SHA-256 in the script.
+curl, xz and mingw-w64. On Apple Silicon, the script builds osx-arm64 with the Xcode command-line tools and targets
+macOS 15 or later. The source is downloaded from ffmpeg.org and checked against the SHA-256 in the script.
 
 The wrapper converts to float32 at the rate and channel count asked for, with FFmpeg's default resampler and downmix
 (peaks over full scale are left for the engine's limiter), except that mono goes to both sides of stereo at full level.
