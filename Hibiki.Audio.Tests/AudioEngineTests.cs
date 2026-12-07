@@ -225,23 +225,41 @@ public sealed class AudioEngineTests : IAsyncLifetime
     [Fact]
     public async Task Seeking_moves_the_position_in_every_state_without_changing_it()
     {
-        await _engine.OpenAsync(Tone(length: 480000), TestContext.Current.CancellationToken);
+        // The virtual device runs faster than real time. Observe where each generation actually starts,
+        // rather than imposing an upper bound on how far playback can get before the test resumes.
+        long generation = -1;
+        long firstStart = -1, secondStart = -1;
+        using var tap = _engine.Pipeline.RegisterTap(Pipeline.AudioPipelineStage.Input, (_, in context) =>
+        {
+            if (context.StreamGeneration == generation)
+                return;
+
+            generation = context.StreamGeneration;
+            if (Interlocked.Read(ref firstStart) == -1)
+                Interlocked.Exchange(ref firstStart, context.FramePosition);
+            else
+                Interlocked.CompareExchange(ref secondStart, context.FramePosition, -1);
+        });
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
 
         await _engine.SeekAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.Equal((AudioEngineState.Stopped, TimeSpan.FromSeconds(3)), (_engine.State, _engine.Position));
 
         await _engine.PlayAsync(TestContext.Current.CancellationToken);
         await Eventually(() => _engine.Position > TimeSpan.FromSeconds(3.2), "playback from the seek");
+        Assert.Equal(3L * _engine.Format.SampleRate, Interlocked.Read(ref firstStart));
 
         await _engine.SeekAsync(TimeSpan.FromSeconds(7), TestContext.Current.CancellationToken);
         Assert.Equal(AudioEngineState.Playing, _engine.State);
         await Eventually(() => _engine.Position > TimeSpan.FromSeconds(7.1), "playback from the second seek");
-        Assert.True(_engine.Position < TimeSpan.FromSeconds(9));
+        await Eventually(() => Interlocked.Read(ref secondStart) >= 0, "the second generation to render");
+        Assert.Equal(7L * _engine.Format.SampleRate, Interlocked.Read(ref secondStart));
 
         await _engine.PauseAsync(TestContext.Current.CancellationToken);
         await _engine.SeekAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
         Assert.Equal(AudioEngineState.Paused, _engine.State);
-        await Eventually(() => _engine.RenderedPosition < TimeSpan.FromSeconds(2) && _engine.RenderedPosition >= TimeSpan.FromSeconds(1), "the paused seek to be taken up");
+        await Eventually(() => _engine.RenderedPosition == TimeSpan.FromSeconds(1), "the paused seek to be taken up");
+        Assert.Equal(TimeSpan.FromSeconds(1), _engine.Position);
         Assert.Empty(_errors);
     }
 
