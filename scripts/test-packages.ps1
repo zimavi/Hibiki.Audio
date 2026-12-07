@@ -31,6 +31,12 @@ function Invoke-DotNet {
 
 # A fresh project and NuGet cache, isolated from the checkout and each other.
 $temp = [IO.Path]::GetTempPath()
+# macOS exposes the temporary directory through /var, a symlink to /private/var.
+# Use the physical path throughout so MSBuild item discovery and output paths agree.
+if ($IsMacOS) {
+    $temp = & /usr/bin/realpath $temp
+    if ($LASTEXITCODE -ne 0) { throw "Could not resolve the macOS temporary directory" }
+}
 $work = Join-Path $temp "hibiki-package-test-$([Guid]::NewGuid())"
 $consumer = Join-Path $work "consumer"
 New-Item -ItemType Directory -Path $consumer | Out-Null
@@ -50,10 +56,11 @@ $cache = Join-Path $work "packages"
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Hibiki.Audio.Full" Version="[$version]" />
-    <None Update="Fixtures/tone*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures/tone*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
 "@ | Set-Content -LiteralPath $project -Encoding utf8
@@ -79,7 +86,13 @@ $escapedFeed = [Security.SecurityElement]::Escape($feed)
 Copy-Item -LiteralPath (Join-Path $root "Hibiki.Audio.AotTest/Program.cs") -Destination $consumer
 $fixtures = Join-Path $consumer "Fixtures"
 New-Item -ItemType Directory -Path $fixtures | Out-Null
-Copy-Item -Path (Join-Path $root "Hibiki.Audio.IntegrationTests/Fixtures/tone*") -Destination $fixtures
+$fixtureFiles = @(Get-ChildItem -LiteralPath (Join-Path $root "Hibiki.Audio.IntegrationTests/Fixtures") -Filter "tone*" -File)
+if ($fixtureFiles.Count -eq 0 -or "tone.flac" -notin $fixtureFiles.Name) {
+    throw "Required source fixtures not found"
+}
+foreach ($fixture in $fixtureFiles) {
+    Copy-Item -LiteralPath $fixture.FullName -Destination $fixtures
+}
 
 function Check-PackageGraph {
     $assets = Get-Content -Raw (Join-Path $consumer "obj/project.assets.json") | ConvertFrom-Json -AsHashtable
@@ -95,15 +108,15 @@ function Check-PackageGraph {
 }
 
 # No explicit RID: standard .NET probing and the per-RID subfolders in the output.
-Invoke-DotNet restore $project --configfile $config --packages $cache
+Invoke-DotNet restore $project --disable-build-servers --configfile $config --packages $cache
 Check-PackageGraph
-Invoke-DotNet run --project $project -c Release --no-restore -- --jit
+Invoke-DotNet run --project $project --disable-build-servers -c Release --no-restore -- --jit
 
 # RID-specific publish: NativeAOT and the SDK's flattened native asset layout.
-Invoke-DotNet restore $project -r $Rid '-p:PublishAot=true' --configfile $config --packages $cache
+Invoke-DotNet restore $project --disable-build-servers -r $Rid '-p:PublishAot=true' --configfile $config --packages $cache
 Check-PackageGraph
 $publish = Join-Path $work "publish-aot"
-Invoke-DotNet publish $project -c Release -r $Rid '-p:PublishAot=true' --no-restore -o $publish
+Invoke-DotNet publish $project --disable-build-servers -c Release -r $Rid '-p:PublishAot=true' --no-restore -o $publish
 $executable = Join-Path $publish "Hibiki.Audio.AotTest"
 if ($IsWindows) { $executable += ".exe" }
 & $executable
@@ -116,4 +129,10 @@ $parent = (Resolve-Path -LiteralPath $temp).Path.TrimEnd([IO.Path]::DirectorySep
 if ((Split-Path $resolved) -ne $parent -or (Split-Path $resolved -Leaf) -notlike "hibiki-package-test-*") {
     throw "Refusing to remove unexpected package-test directory: $resolved"
 }
-Remove-Item -LiteralPath $resolved -Recurse -Force
+try {
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+} catch {
+    # A just-exited compiler can still hold a file open on Windows. Cleanup is
+    # best effort after all assertions passed; never hide an actual test failure.
+    Write-Warning "Package tests passed, but temporary files could not be removed: $($_.Exception.Message)"
+}
