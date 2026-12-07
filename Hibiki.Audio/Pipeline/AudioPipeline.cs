@@ -305,6 +305,7 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
                     throw new InvalidOperationException("This processor instance is already registered.");
 
                 processor.Prepare(format, maximumBlockSize);
+                WarmUp(stage, processor);
             }
 
             // A tap changes nothing, so it has nothing to fade in.
@@ -316,6 +317,15 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
             Publish();
             return entry;
         }
+    }
+
+    // So that the JIT compiles Process, Reset and what they call here rather than in the audio callback.
+    private void WarmUp(AudioPipelineStage stage, IAudioProcessor processor)
+    {
+        // Generation 0 is never a real one.
+        var context = new AudioProcessingContext(format.SampleRate, format.Channels, maximumBlockSize, 0, 0, stage, true);
+        processor.Process(new float[maximumBlockSize * format.Channels], in context);
+        processor.Reset();
     }
 
     private void Remove(Entry entry)

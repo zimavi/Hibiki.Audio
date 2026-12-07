@@ -30,7 +30,10 @@ internal static class TestAudio
         pipeline.Process(samples, Context(samples.Length / channels, channels), atOnce);
 }
 
-/// <summary>Records what the pipeline does to a processor.</summary>
+/// <summary>
+/// Records what the pipeline does to a processor. The warm-up at registration (generation 0, then a reset) is kept
+/// apart, so that the counts and hooks speak of audio only.
+/// </summary>
 internal sealed class SpyProcessor : IAudioProcessor
 {
     public int Prepared;
@@ -38,20 +41,31 @@ internal sealed class SpyProcessor : IAudioProcessor
     public int Resets;
     public int Disposed;
     public bool UsedAfterDispose;
+    private bool _warming;
 
     public Action? OnPrepare { get; init; }
     public Action? OnProcess { get; init; }
     public Action? OnReset { get; init; }
     public Action? OnDispose { get; init; }
+    public Action<float[], AudioProcessingContext>? OnWarmUp { get; init; }
+    public Action? OnWarmUpReset { get; init; }
 
     public void Prepare(AudioFormat format, int maximumBlockSize)
     {
         Prepared++;
+        _warming = false;
         OnPrepare?.Invoke();
     }
 
     public void Process(Span<float> samples, in AudioProcessingContext context)
     {
+        if (context.StreamGeneration == 0)
+        {
+            OnWarmUp?.Invoke(samples.ToArray(), context);
+            _warming = true;
+            return;
+        }
+
         UsedAfterDispose |= Disposed > 0;
         Processed++;
         OnProcess?.Invoke();
@@ -60,6 +74,13 @@ internal sealed class SpyProcessor : IAudioProcessor
 
     public void Reset()
     {
+        if (_warming)
+        {
+            _warming = false;
+            OnWarmUpReset?.Invoke();
+            return;
+        }
+
         Resets++;
         OnReset?.Invoke();
     }

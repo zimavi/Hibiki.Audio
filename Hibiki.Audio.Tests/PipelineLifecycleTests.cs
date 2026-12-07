@@ -34,6 +34,42 @@ public class PipelineLifecycleTests
     }
 
     [Fact]
+    public void Registering_warms_a_processor_up_on_a_full_block_of_silence_and_then_resets_it()
+    {
+        List<string> calls = [];
+        var processor = new SpyProcessor
+        {
+            OnPrepare = () => calls.Add("prepare"),
+            OnWarmUp = (samples, context) => calls.Add(
+                $"{context.FrameCount} {context.Channels} {context.Stage} {context.IsDiscontinuity}, "
+                + $"{samples.Length} samples, {samples.Count(sample => sample != 0)} not silent"),
+            OnWarmUpReset = () => calls.Add("reset"),
+        };
+
+        _pipeline.Register(Stage, processor);
+
+        Assert.Equal(["prepare", "512 2 Character True, 1024 samples, 0 not silent", "reset"], calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_processor_that_fails_its_warm_up_is_not_registered_and_stays_with_the_caller(bool inProcess)
+    {
+        var processor = new SpyProcessor
+        {
+            OnWarmUp = (_, _) => { if (inProcess) throw new NotSupportedException(); },
+            OnWarmUpReset = () => throw new NotSupportedException(),
+        };
+
+        Assert.Throws<NotSupportedException>(() => _pipeline.Register(Stage, processor));
+        _pipeline.Run(new float[8]);
+        _pipeline.Collect(quiescent: true);
+
+        Assert.Equal((0, 0), (processor.Processed, processor.Disposed));
+    }
+
+    [Fact]
     public void A_removed_processor_is_disposed_only_after_a_later_block()
     {
         var processor = new SpyProcessor();

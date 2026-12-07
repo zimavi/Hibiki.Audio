@@ -83,7 +83,8 @@ Not measured: Linux over a long run, a real application, and `SustainedLowLatenc
 - **Do not call `GC.Collect`** during playback. A forced compacting collection of the test's heap paused for 0.7 to
   1.8 s.
 - **Keep processors and taps real-time safe:** no allocation, locks, I/O or waiting. Hand analysis to another thread
-  with `AudioTapBuffer`. The first call of a callback may be JIT-compiled on the audio thread.
+  with `AudioTapBuffer`. The first call of a callback or tap may be JIT-compiled on the audio thread; a processor is run
+  once on a silent block, then reset, while it is registered.
 - **Measure your own application.** `Hibiki.Audio.DropoutTest` takes the load as options (`--help`), and
   `scripts/dropout-sweep.ps1` and `scripts/gc-compare.ps1` compare buffer sizes and GC modes.
 
