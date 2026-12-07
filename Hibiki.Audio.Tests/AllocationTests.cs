@@ -16,6 +16,7 @@ public class AllocationTests
         pipeline.Register(AudioPipelineStage.Character, static (Span<float> s, in AudioProcessingContext _) => s[0] += 0);
         var equalizer = new ParametricEqualizer { Bands = [new EqualizerBand(EqualizerFilterType.Peak, 1000, GainDb: 3)] };
         pipeline.Register(AudioPipelineStage.Character, equalizer);
+        pipeline.Register(AudioPipelineStage.Spatial, new ReverbProcessor());
         pipeline.RegisterTap(AudioPipelineStage.PostProcessing, taps.Write);
         var samples = TestAudio.Sine(512);
         var received = new float[taps.MaximumSamples];
