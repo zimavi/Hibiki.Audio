@@ -229,6 +229,10 @@ internal sealed class AudioRenderer : IAudioRenderer
         var real = 0;
         var ranDry = false;
 
+        // The audio does not follow on from what was heard before: a first block, a new generation or an underrun.
+        // A resume after a pause does follow on, out of the safety stage's delay.
+        var fresh = false;
+
         // Whatever is not audio from the ring is silence, but it still goes through the safety stage below, so the
         // limiter's delay moves on and its tail comes out.
         if (_draining)
@@ -240,6 +244,7 @@ internal sealed class AudioRenderer : IAudioRenderer
             if (_buffering && Ready(end))
             {
                 _buffering = false;
+                fresh = true;
 
                 // The fade-in belongs to the audio, which leaves the safety stage after its delay. Until then the
                 // output carries on fading out whatever the delay still holds.
@@ -275,7 +280,7 @@ internal sealed class AudioRenderer : IAudioRenderer
         {
             var context = new AudioProcessingContext(
                 _format.SampleRate, channels, real, _sourceFrame, _generation, AudioPipelineStage.Input, _discontinuity);
-            _pipeline.Process(block[..(real * channels)], in context);
+            _pipeline.Process(block[..(real * channels)], in context, atOnce: fresh);
             _sourceFrame += real;
             _discontinuity = false;
         }

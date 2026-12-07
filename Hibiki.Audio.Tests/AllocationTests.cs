@@ -27,6 +27,16 @@ public class AllocationTests
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 
+        // Nor does a block with an entry fading in and another fading out.
+        var leaving = pipeline.Register(AudioPipelineStage.Dynamics, new GainProcessor(0.5f));
+        Block();
+        leaving.Dispose();
+        pipeline.Register(AudioPipelineStage.Spatial, static (Span<float> s, in AudioProcessingContext _) => s[0] += 0);
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        pipeline.Process(samples, in context);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+
         void Block()
         {
             pipeline.Process(samples, in context);

@@ -125,6 +125,42 @@ public class AudioRendererTests
     }
 
     [Fact]
+    public void A_change_to_the_chain_is_faded_while_playing_and_on_resume_but_not_after_a_new_generation()
+    {
+        Start(0);
+        WriteConstant(4000, 0.5f);
+        Pull(1000);
+
+        IAudioRegistration Mute() => _pipeline.Register(
+            AudioPipelineStage.Character, (Span<float> samples, in AudioProcessingContext _) => samples.Clear());
+
+        var mute = Mute();
+        var muting = Pull(512);
+
+        _renderer.Playing = false;
+        Pull(512);
+        mute.Dispose();
+        _renderer.Playing = true;
+        var resumed = Pull(512);
+
+        _renderer.Playing = false;
+        Pull(512);
+        Mute();
+        Start(0, generation: 2);
+        WriteConstant(2000, 0.5f);
+        var sought = Pull(1000);
+
+        // Each is heard after the safety stage's delay.
+        for (var i = 0; i < Ramp; i++)
+        {
+            Assert.Equal(0.5f * (1 - (i + 1f) / Ramp), muting[Latency + i], 5);
+            Assert.Equal(0.5f * (i + 1f) / Ramp, resumed[Latency + i], 5);
+        }
+
+        Assert.All(sought[Latency..], x => Assert.Equal(0, x));
+    }
+
+    [Fact]
     public void Pausing_fades_out_over_five_milliseconds_then_holds_and_resuming_fades_in_losing_nothing()
     {
         Start(3000);

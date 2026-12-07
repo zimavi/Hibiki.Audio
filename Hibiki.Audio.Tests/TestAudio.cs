@@ -25,8 +25,9 @@ internal static class TestAudio
         return samples;
     }
 
-    public static void Run(this AudioPipeline pipeline, float[] samples, int channels = 2) =>
-        pipeline.Process(samples, Context(samples.Length / channels, channels));
+    /// <summary>One block, with changes to the chain applied at once unless <paramref name="atOnce"/> is false.</summary>
+    public static void Run(this AudioPipeline pipeline, float[] samples, int channels = 2, bool atOnce = true) =>
+        pipeline.Process(samples, Context(samples.Length / channels, channels), atOnce);
 }
 
 /// <summary>Records what the pipeline does to a processor.</summary>

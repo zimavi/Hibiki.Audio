@@ -2,7 +2,9 @@ namespace Hibiki.Audio.Pipeline;
 
 /// <summary>
 /// The DSP chain. Entries run by stage, then priority, then registration order. Registering and removing may be done
-/// from any thread except from inside a callback; a change takes effect at the next block.
+/// from any thread except from inside a callback; a change takes effect at the next block. While audio is playing, a
+/// processor or callback comes in and goes out by a 5 ms fade between its input and its output; after a pause the fade
+/// happens on resuming, and after a seek, stop or open there is none.
 /// </summary>
 public interface IAudioPipeline
 {
@@ -43,8 +45,8 @@ public interface IAudioPipeline
 }
 
 /// <summary>
-/// One entry of the chain. Disposing it asks for removal and returns at once: a block already being processed may
-/// still be running the entry.
+/// One entry of the chain. Disposing it asks for removal and returns at once: a processor or callback keeps running
+/// until it has faded out (after a pause, until playback resumes), and a block already being processed may still be running a tap.
 /// </summary>
 public interface IAudioRegistration : IDisposable
 {

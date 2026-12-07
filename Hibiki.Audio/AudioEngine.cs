@@ -549,8 +549,9 @@ public sealed class AudioEngine : IAsyncDisposable
         if (_disposed)
             return;
 
-        // Nothing is rendering when the device is stopped, so retired processors can go.
-        _pipeline.Collect(quiescent: !_deviceRunning);
+        // Nothing is rendering when the device is stopped, so retired processors can go. Not when paused: playback
+        // continues where it left off, and they still have to fade out there.
+        _pipeline.Collect(quiescent: !_deviceRunning && _state != AudioEngineState.Paused);
 
         foreach (var thrown in _pipeline.TakeFailures())
             Enqueue(() => Error?.Invoke(this, new AudioErrorEventArgs(thrown)));

@@ -316,11 +316,11 @@ public class PipelineLifecycleTests
         var broken = 0;
         var rendering = Task.Run(() =>
         {
-            var samples = new float[64];
+            var samples = new float[1024]; // longer than a fade, so removed processors do get collected
             while (!stop.IsCancellationRequested)
             {
                 order.Clear();
-                _pipeline.Run(samples);
+                _pipeline.Run(samples, atOnce: false);
                 for (var i = 1; i < order.Count; i++)
                     broken += order[i - 1] > order[i] ? 1 : 0;
             }

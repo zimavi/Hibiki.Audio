@@ -2,14 +2,18 @@ namespace Hibiki.Audio.Pipeline;
 
 /// <summary>
 /// <see cref="Process"/> and <see cref="Reset"/> belong to one rendering thread and take no lock. Everything else is
-/// for control threads. The renderer reads an immutable snapshot of the entries; a removed processor is disposed only
-/// once a block has been finished with a newer snapshot, or while nothing is rendering.
+/// for control threads. The renderer reads an immutable snapshot of the entries. A processor or callback comes in and
+/// goes out by a 5 ms fade between its input and its output, so a removed one stays in the snapshot until it has faded
+/// out. A removed processor is disposed only once a block has been finished with a newer snapshot and no fade still
+/// running, or while nothing is rendering.
 /// </summary>
 internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : IAudioPipeline, IDisposable
 {
     private readonly Lock _gate = new();
     private readonly List<Entry> _active = [];
     private readonly List<Entry> _retired = [];
+    private readonly int _fadeFrames = Math.Max(1, format.SampleRate / 200); // 5 ms
+    private readonly float[] _dry = new float[maximumBlockSize * format.Channels]; // rendering thread only
     private Snapshot _snapshot = new([], 0);
     private Entry? _failed; // entries that threw and have not been taken yet, newest first
     private long _renderedVersion;
@@ -81,14 +85,27 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
     }
 
     /// <summary>Rendering thread. Runs the chain over one block; <c>context.Stage</c> is set per entry.</summary>
-    public void Process(Span<float> samples, in AudioProcessingContext context)
+    /// <param name="atOnce">
+    /// The block does not follow on from audio that is heard, so entries added and removed since the last one need no
+    /// fade.
+    /// </param>
+    public void Process(Span<float> samples, in AudioProcessingContext context, bool atOnce = false)
     {
         var snapshot = Volatile.Read(ref _snapshot);
+        var settled = true;
 
-        foreach (var entry in snapshot.Entries)
+        foreach (var (entry, leaving) in snapshot.Slots)
         {
-            if (entry.IsBypassed)
+            var target = leaving ? 0 : _fadeFrames;
+            if (atOnce)
+                entry.Mix = target;
+
+            if (entry.IsBypassed || (leaving && entry.Mix == 0))
                 continue;
+
+            var fading = entry.Mix != target;
+            if (fading)
+                samples.CopyTo(_dry);
 
             var own = context with { Stage = entry.Stage };
             try
@@ -105,20 +122,30 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
                 Fail(entry, exception);
                 if (entry.Tap is null)
                     samples.Clear(); // half-processed audio could be anything
+
+                continue;
+            }
+
+            if (fading)
+            {
+                Blend(entry, target, samples);
+                settled &= entry.Mix == target;
             }
         }
 
-        Volatile.Write(ref _renderedVersion, snapshot.Version);
+        if (settled)
+            Volatile.Write(ref _renderedVersion, snapshot.Version);
     }
 
-    /// <summary>Rendering thread. Resets every processor after a discontinuity.</summary>
+    /// <summary>
+    /// Rendering thread. Resets every processor after a discontinuity, except those on their way out: the next block
+    /// drops them.
+    /// </summary>
     public void Reset()
     {
-        var snapshot = Volatile.Read(ref _snapshot);
-
-        foreach (var entry in snapshot.Entries)
+        foreach (var (entry, leaving) in Volatile.Read(ref _snapshot).Slots)
         {
-            if (entry.IsBypassed || entry.Processor is not { } processor)
+            if (leaving || entry.IsBypassed || entry.Processor is not { } processor)
                 continue;
 
             try
@@ -130,8 +157,26 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
                 Fail(entry, exception);
             }
         }
+    }
 
-        Volatile.Write(ref _renderedVersion, snapshot.Version);
+    /// <summary>
+    /// Moves the entry's mix a step per frame towards <paramref name="target"/> and blends its output, in
+    /// <paramref name="samples"/>, with its input, in <see cref="_dry"/>.
+    /// </summary>
+    private void Blend(Entry entry, int target, Span<float> samples)
+    {
+        var channels = format.Channels;
+        var step = Math.Sign(target - entry.Mix);
+
+        for (var start = 0; start < samples.Length; start += channels)
+        {
+            if (entry.Mix != target)
+                entry.Mix += step;
+
+            var amount = (float)entry.Mix / _fadeFrames;
+            for (var i = start; i < start + channels; i++)
+                samples[i] = _dry[i] + (samples[i] - _dry[i]) * amount;
+        }
     }
 
     /// <summary>Entries still registered that threw and are no longer called.</summary>
@@ -183,7 +228,10 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
     /// Control thread. Disposes removed processors the renderer can no longer reach. Does nothing while another thread
     /// is changing the chain: the engine calls this holding its command lock, which must not wait for that.
     /// </summary>
-    /// <param name="quiescent">Nothing is rendering, and nothing starts before this returns.</param>
+    /// <param name="quiescent">
+    /// Nothing is rendering, nothing starts before this returns, and what plays next does not follow on from what
+    /// played before: a removed entry is dropped without its fade.
+    /// </param>
     public void Collect(bool quiescent = false)
     {
         List<Entry> ready = [];
@@ -202,6 +250,10 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
                 ready.Add(entry);
                 return true;
             });
+
+            // So that no later block can find them, whatever is left of their fade.
+            if (ready.Count > 0)
+                Publish();
         }
         finally
         {
@@ -255,7 +307,11 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
                 processor.Prepare(format, maximumBlockSize);
             }
 
-            var entry = new Entry(this, stage, priority, _sequence++, callback, processor, tap);
+            // A tap changes nothing, so it has nothing to fade in.
+            var entry = new Entry(this, stage, priority, _sequence++, callback, processor, tap)
+            {
+                Mix = tap is null ? 0 : _fadeFrames,
+            };
             _active.Add(entry);
             Publish();
             return entry;
@@ -269,9 +325,9 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
             if (!_active.Remove(entry))
                 return;
 
-            if (entry.Processor is not null)
+            if (entry.Tap is null)
             {
-                entry.RemovedInVersion = _snapshot.Version + 1; // the first snapshot without it
+                entry.RemovedInVersion = _snapshot.Version + 1; // the first snapshot that has it leaving
                 _retired.Add(entry);
             }
 
@@ -284,14 +340,21 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
         if (_updates > 0)
             return;
 
-        Entry[] entries = [.. _active];
-        Array.Sort(entries, static (a, b) => (a.Stage, a.Priority, a.Sequence).CompareTo((b.Stage, b.Priority, b.Sequence)));
-        Volatile.Write(ref _snapshot, new Snapshot(entries, _snapshot.Version + 1));
+        Slot[] slots =
+        [
+            .. _active.Select(entry => new Slot(entry, false)),
+            .. _retired.Select(entry => new Slot(entry, true)),
+        ];
+        Array.Sort(slots, static (a, b) => (a.Entry.Stage, a.Entry.Priority, a.Entry.Sequence)
+            .CompareTo((b.Entry.Stage, b.Entry.Priority, b.Entry.Sequence)));
+        Volatile.Write(ref _snapshot, new Snapshot(slots, _snapshot.Version + 1));
     }
 
-    private sealed class Snapshot(Entry[] entries, long version)
+    private readonly record struct Slot(Entry Entry, bool Leaving);
+
+    private sealed class Snapshot(Slot[] slots, long version)
     {
-        public Entry[] Entries { get; } = entries;
+        public Slot[] Slots { get; } = slots;
         public long Version { get; } = version;
     }
 
@@ -314,6 +377,10 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
         public IAudioProcessor? Processor { get; } = processor;
         public AudioTapCallback? Tap { get; } = tap;
         public long RemovedInVersion { get; set; }
+
+        /// <summary>Rendering thread, once published. 0 is the entry's input, the fade length its output.</summary>
+        public int Mix { get; set; }
+
         public Entry? NextFailed { get; set; }
 
         public bool IsBypassed => _bypassed;

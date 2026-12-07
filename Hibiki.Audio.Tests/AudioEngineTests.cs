@@ -154,6 +154,28 @@ public sealed class AudioEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_processor_removed_while_paused_is_kept_to_fade_out_on_resume()
+    {
+        var processor = new SpyProcessor();
+        var registration = _engine.Pipeline.Register(Pipeline.AudioPipelineStage.Character, processor);
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromMilliseconds(100), "playback to get going");
+        await _engine.PauseAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => !Device.Running, "the idle device to stop");
+
+        registration.Dispose();
+        var before = processor.Processed;
+        await Task.Delay(100, TestContext.Current.CancellationToken); // several ticks of the monitor
+        Assert.Equal(0, processor.Disposed);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => processor.Disposed == 1, "the processor to be disposed after its fade");
+        Assert.True(processor.Processed > before);
+        Assert.False(processor.UsedAfterDispose);
+    }
+
+    [Fact]
     public async Task Redundant_commands_do_nothing()
     {
         await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
