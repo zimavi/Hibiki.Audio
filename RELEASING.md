@@ -1,9 +1,8 @@
 # Releasing Hibiki Audio
 
 The release workflow publishes NuGet packages and GitHub release assets from the
-same artifacts that passed the CI package-consumer tests. The first planned
-version is 0.1.0-alpha.1. Until the first release succeeds, use source builds
-or download the packages from a successful CI run.
+same artifacts that passed the CI package-consumer tests. The first release
+was 0.1.0-alpha.1.
 
 ## Package versions
 
@@ -63,7 +62,7 @@ diagnostic packages as release artifacts.
 1. Commit the intended release content and version files, then push and
    wait for green CI and a successful dry run.
 2. Ensure the intended commit contains the matching root version.txt.
-3. Create and push the corresponding tag. For the first release:
+3. Create and push the corresponding tag. For example, for the first release:
 
 ```bash
 git tag v0.1.0-alpha.1
