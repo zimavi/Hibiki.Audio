@@ -35,7 +35,10 @@ public enum AudioProcessingPriority
 }
 
 /// <param name="FrameCount">Frames in this block; the span holds <c>FrameCount * Channels</c> samples.</param>
-/// <param name="FramePosition">Position of the block's first frame on the source's timeline, in engine-rate frames.</param>
+/// <param name="FramePosition">
+/// Position of the block's first frame on the source's timeline, in engine-rate frames. At a speed other than 1 the next
+/// block does not start <see cref="FrameCount"/> frames later.
+/// </param>
 /// <param name="StreamGeneration">Changes whenever the stream is replaced or moved (open, seek, stop).</param>
 /// <param name="IsDiscontinuity">The block does not continue the one before it.</param>
 public readonly record struct AudioProcessingContext(

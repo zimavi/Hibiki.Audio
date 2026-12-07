@@ -177,6 +177,23 @@ public sealed class AudioEngine : IAsyncDisposable
         set => _safety.Volume = value;
     }
 
+    /// <summary>
+    /// How fast the source plays, from 0.5 to 2, 1 being as recorded; the pitch moves with it. Stays until changed, also
+    /// across sources. <see cref="Position"/> and <see cref="Duration"/> remain in the source's own time. May be set
+    /// from any thread.
+    /// </summary>
+    public double Speed
+    {
+        get => _renderer.Speed;
+        set
+        {
+            if (!(value >= SpeedResampler.MinimumSpeed && value <= SpeedResampler.MaximumSpeed))
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The speed must be between 0.5 and 2.");
+
+            _renderer.Speed = value;
+        }
+    }
+
     /// <summary>The open source as its decoder described it, or null when nothing is open.</summary>
     public AudioSourceInfo? SourceInfo => _loaded?.Info;
 
@@ -206,7 +223,9 @@ public sealed class AudioEngine : IAsyncDisposable
             if (_state == AudioEngineState.Stopped || generation != Volatile.Read(ref _generation))
                 return ToTime(start);
 
-            return ToTime(Math.Max(start, rendered - _safety.LatencyFrames - (_device?.LatencyFrames ?? 0)));
+            // What is still on its way out is counted in output frames, each worth Speed frames of the source.
+            var held = (long)((_safety.LatencyFrames + (_device?.LatencyFrames ?? 0)) * Speed);
+            return ToTime(Math.Max(start, rendered - held));
         }
     }
 

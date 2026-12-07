@@ -5,7 +5,7 @@ using Hibiki.Audio.Pipeline;
 namespace Hibiki.Audio.Rendering;
 
 /// <summary>
-/// Fills the device's buffers: takes frames from the ring, runs the pipeline over them in blocks, then the output
+/// Fills the device's buffers: takes frames from the ring at the chosen speed, runs the pipeline over them in blocks, then the output
 /// safety stage over everything, silence included, and finally a 5 ms fade where playback starts or stops.
 /// <see cref="Render"/> belongs to the device's thread and takes no lock and allocates nothing; the other methods are
 /// for the thread named on each.
@@ -26,7 +26,9 @@ internal sealed class AudioRenderer : IAudioRenderer
     private readonly int _maximumBlockSize;
     private readonly int _prefillFrames;
     private readonly int _fadeFrames;
+    private readonly SpeedResampler _resampler;
 
+    private double _speed = 1;
     private long _targetGeneration;
     private GenerationStart? _start;
     private StreamEnd? _end;
@@ -34,7 +36,7 @@ internal sealed class AudioRenderer : IAudioRenderer
 
     // Rendering thread only.
     private long _generation;
-    private long _sourceFrame;
+    private double _sourcePosition; // of the next frame to enter the pipeline; whole while the speed is 1
     private bool _buffering;
     private bool _bufferingIsUnderrun;
     private bool _discontinuity;
@@ -80,6 +82,7 @@ internal sealed class AudioRenderer : IAudioRenderer
         _maximumBlockSize = maximumBlockSize;
         _prefillFrames = prefillFrames;
         _fadeFrames = Math.Max(1, format.SampleRate / 200); // 5 ms
+        _resampler = new SpeedResampler(ring, format.Channels, maximumBlockSize);
         Volatile.Write(ref _endedGeneration, -1);
     }
 
@@ -91,6 +94,13 @@ internal sealed class AudioRenderer : IAudioRenderer
     {
         get => _playing;
         set => _playing = value;
+    }
+
+    /// <summary>Source frames per output frame. Any thread; the renderer glides there over one block.</summary>
+    public double Speed
+    {
+        get => Volatile.Read(ref _speed);
+        set => Volatile.Write(ref _speed, value);
     }
 
     /// <summary>
@@ -202,10 +212,11 @@ internal sealed class AudioRenderer : IAudioRenderer
             return false;
 
         _ring.SkipTo(start.RingPosition);
+        _resampler.Reset();
         _pipeline.Reset();
         _safety.Reset();
         _generation = target;
-        _sourceFrame = start.SourceFrame;
+        _sourcePosition = start.SourceFrame;
         _buffering = true;
         _bufferingIsUnderrun = false;
         _discontinuity = true;
@@ -227,6 +238,7 @@ internal sealed class AudioRenderer : IAudioRenderer
         block = block[..(frames * channels)];
         var end = Volatile.Read(ref _end) is { } e && e.Generation == _generation ? e : null;
         var real = 0;
+        var advanced = 0.0;
         var ranDry = false;
 
         // The audio does not follow on from what was heard before: a first block, a new generation or an underrun.
@@ -253,8 +265,7 @@ internal sealed class AudioRenderer : IAudioRenderer
 
             if (!_buffering)
             {
-                var limit = end is null ? frames : (int)Math.Clamp(end.RingPosition - _ring.ReadPosition, 0, frames);
-                real = _ring.Read(block[..(limit * channels)]);
+                (real, advanced) = _resampler.Read(block, Speed, end?.RingPosition);
 
                 if (real < frames && end is not null && _ring.ReadPosition == end.RingPosition)
                 {
@@ -279,9 +290,9 @@ internal sealed class AudioRenderer : IAudioRenderer
         if (real > 0)
         {
             var context = new AudioProcessingContext(
-                _format.SampleRate, channels, real, _sourceFrame, _generation, AudioPipelineStage.Input, _discontinuity);
+                _format.SampleRate, channels, real, (long)_sourcePosition, _generation, AudioPipelineStage.Input, _discontinuity);
             _pipeline.Process(block[..(real * channels)], in context, atOnce: fresh);
-            _sourceFrame += real;
+            _sourcePosition += advanced;
             _discontinuity = false;
         }
 
@@ -338,7 +349,7 @@ internal sealed class AudioRenderer : IAudioRenderer
     {
         Interlocked.Increment(ref _positionVersion); // odd: being written
         Volatile.Write(ref _positionGeneration, _generation);
-        Volatile.Write(ref _positionFrame, _sourceFrame);
+        Volatile.Write(ref _positionFrame, (long)_sourcePosition);
         Volatile.Write(ref _positionVersion, _positionVersion + 1);
     }
 
