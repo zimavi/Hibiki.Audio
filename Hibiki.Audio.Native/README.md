@@ -36,7 +36,8 @@ curl, xz and mingw-w64. The source is downloaded from ffmpeg.org and checked aga
 
 The wrapper converts to float32 at the rate and channel count asked for, with FFmpeg's default resampler and downmix
 (peaks over full scale are left for the engine's limiter), except that mono goes to both sides of stereo at full level.
-Damaged packets are skipped; 50 in a row, or an I/O error, is a failure.
+Damaged packets are skipped; 50 in a row, or an I/O error, is a failure. In WavPack the wrapper looks for the next block
+itself, which FFmpeg does not.
 
 A seek opens the file again, starts decoding at least half a second early and drops what precedes the target, because
 FFmpeg's own seek within a file already read gives wrong audio in some formats. WMA loses its first 2048 samples and raw

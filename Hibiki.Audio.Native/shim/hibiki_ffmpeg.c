@@ -512,6 +512,21 @@ static int hbk_locate(hbk_ff_decoder* d)
     return 0;
 }
 
+/* After a damaged block header FFmpeg's WavPack reader does not look for the next one: it reads on 32 bytes at a time,
+   and finds it only by luck. Every block begins "wvpk", so go to the next of those. */
+static void hbk_find_wavpack_block(AVIOContext* io)
+{
+    uint32_t last = 0;
+
+    while (!avio_feof(io)) {
+        last = (last << 8) | (uint32_t)avio_r8(io);
+        if (last == MKBETAG('w', 'v', 'p', 'k')) {
+            avio_skip(io, -4);
+            return;
+        }
+    }
+}
+
 /* Decodes until there are pending frames. Returns 0, AVERROR_EOF at the end, or an error. */
 static int hbk_refill(hbk_ff_decoder* d)
 {
@@ -593,6 +608,9 @@ static int hbk_refill(hbk_ff_decoder* d)
         if (result < 0) {
             if (result != AVERROR_INVALIDDATA || ++d->bad_packets >= HBK_MAX_BAD_PACKETS) {
                 return result;
+            }
+            if (strcmp(d->input.format->iformat->name, "wv") == 0) {
+                hbk_find_wavpack_block(d->input.format->pb);
             }
             continue;
         }
