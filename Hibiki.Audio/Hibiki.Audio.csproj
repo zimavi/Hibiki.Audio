@@ -2,6 +2,12 @@
   <!-- The engine core: public API, playback, DSP pipeline, buffering. No dependencies, no backends. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
+    <Description>Modular audio engine for .NET: playback orchestration, audio backend contracts, buffering and DSP.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
 
   <ItemGroup>

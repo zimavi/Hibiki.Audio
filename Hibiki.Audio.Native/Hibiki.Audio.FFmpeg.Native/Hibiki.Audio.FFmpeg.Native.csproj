@@ -3,6 +3,9 @@
        folder (it is git-ignored); anything that references this project gets the files in its output. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt').Trim())</Version>
+    <Description>Native FFmpeg libraries and the Hibiki decoding wrapper.</Description>
+    <PackageLicenseExpression>Apache-2.0 AND LGPL-2.1-or-later</PackageLicenseExpression>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,7 +7,22 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- Packages opt in when packaging is set up. -->
+    <!-- Shared NuGet metadata; only the library projects opt in to packing. -->
+    <Authors>zimavi</Authors>
+    <Copyright>Copyright 2026 zimavi</Copyright>
+    <PackageProjectUrl>https://github.com/zimavi/Hibiki.Audio</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/zimavi/Hibiki.Audio</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageTags>audio;playback;dsp;hibiki</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)LICENSE.txt" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)NOTICE" Pack="true" PackagePath="/" />
+  </ItemGroup>
 </Project>

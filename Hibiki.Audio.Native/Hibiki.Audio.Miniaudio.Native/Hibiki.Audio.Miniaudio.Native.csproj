@@ -3,6 +3,9 @@
        build (it is git-ignored); anything that references this project gets the files in its output. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt').Trim())</Version>
+    <Description>Native miniaudio playback wrapper for Hibiki Audio.</Description>
+    <PackageLicenseExpression>Apache-2.0 AND MIT-0</PackageLicenseExpression>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Convenience package; no managed assembly or backend registration of its own. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Hibiki Audio with the miniaudio playback and FFmpeg decoding backends.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio.FFmpeg\Hibiki.Audio.FFmpeg.csproj" />
+    <ProjectReference Include="..\Hibiki.Audio.Miniaudio\Hibiki.Audio.Miniaudio.csproj" />
+    <None Include="_._" Pack="true" PackagePath="lib/net10.0/" />
+  </ItemGroup>
+</Project>
