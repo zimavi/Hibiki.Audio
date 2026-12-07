@@ -6,7 +6,7 @@ FFmpeg struct. One shared library per half.
 | Library | Source | Status |
 |---|---|---|
 | `hibiki_miniaudio` (output) | `shim/hibiki_miniaudio.{h,c}` over the vendored miniaudio in `third_party/miniaudio` | built, tested against the null device and a real device |
-| `hibiki_ffmpeg` (decoding) | | not started (increment 6) |
+| `hibiki_ffmpeg` (decoding) | | not started; FFmpeg itself builds (below) |
 
 ## Build and test
 
@@ -22,6 +22,25 @@ Everything built lands in `build/<name>/out`.
 
 `ctest` uses miniaudio's null device. To also open the real default device and play silence on it, configure with
 `-DHBK_HARDWARE_TESTS=ON`, or run `out/miniaudio_smoke --real` (it lists the devices too).
+
+## FFmpeg
+
+```
+bash scripts/build-ffmpeg.sh              # on Linux
+wsl bash scripts/build-ffmpeg.sh          # from Windows, in the repository folder
+```
+
+Builds FFmpeg 9.0.3 for linux-x64 and, cross-compiled with mingw-w64, win-x64. Needs gcc, make, nasm, pkg-config, curl,
+xz and mingw-w64. The source is downloaded from ffmpeg.org and checked against the SHA-256 in the script.
+
+- Audio only: demuxers and decoders for WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE, WavPack,
+  Musepack, TTA and DSD (the script lists them). No muxers, no encoders, no network; the only protocol is `file`.
+- LGPL 2.1 or later: no GPL, nonfree or version3 parts. The script fails if the configuration says otherwise.
+- Libraries are named `*-hibiki*`, so they cannot be mistaken for another FFmpeg in the same process. To use your own
+  build of them, change the script and run it.
+- The same source and compiler give the same bytes. Another compiler version gives different ones.
+- The linux-x64 libraries need glibc 2.35 or newer (checked for a build on Ubuntu 24.04; releases are to be built on
+  22.04).
 
 ## Choices
 

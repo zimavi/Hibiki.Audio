@@ -8,3 +8,4 @@ BenchmarkDotNet.Artifacts/
 docs/
 Hibiki.Audio.Native/build/
 Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/runtimes/
+Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/runtimes/
