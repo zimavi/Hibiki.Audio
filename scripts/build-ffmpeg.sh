@@ -76,6 +76,12 @@ rm -rf "$work/src"
 mkdir -p "$work/src"
 tar -xf "$archive" -C "$work/src"
 
+# Release inputs: the exact verified upstream archive, its LGPL text, and one build record per RID.
+source="$root/Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/source"
+mkdir -p "$source"
+cp "$archive" "$source/"
+cp "$work/src/ffmpeg-$version/COPYING.LGPLv2.1" "$source/"
+
 for rid in "${targets[@]}"; do
     build="$work/build/$rid"
     install="$work/install/$rid"
@@ -218,6 +224,19 @@ for rid in "${targets[@]}"; do
             ;;
     esac
     grep -Fq -- "$HOME" "$target"/* && fail "a library in $target contains $HOME"
+
+    # Record the configuration only after the native build and its available checks succeed.
+    {
+        printf 'FFmpeg version: %s\nSource SHA-256: %s\nRID: %s\nSOURCE_DATE_EPOCH: %s\n' "$version" "$sha256" "$rid" "$SOURCE_DATE_EPOCH"
+        printf 'Configure: ./configure'
+        printf ' %q' "${options[@]}"
+        printf '\n'
+        case $rid in
+            linux-x64) gcc --version ;;
+            win-x64) x86_64-w64-mingw32-gcc --version ;;
+            osx-arm64) printf 'MACOSX_DEPLOYMENT_TARGET=%s\n' "$MACOSX_DEPLOYMENT_TARGET"; clang --version ;;
+        esac
+    } > "$source/configure-$rid.txt"
 
     echo "Copied FFmpeg and the wrapper to $target"
 done

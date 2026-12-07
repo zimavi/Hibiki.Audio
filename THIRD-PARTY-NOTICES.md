@@ -1,8 +1,16 @@
 # Third-party notices
 
-Nothing third-party is bundled yet. Planned native components, whose notices belong here before any binary ships:
+The native packages contain the following third-party components. Hibiki's own
+code remains under Apache-2.0.
 
 | Component | Version | License |
 |---|---|---|
-| FFmpeg (avutil, avcodec, avformat, swresample) | 9.0.3 | LGPL 2.1 or later; built without GPL, nonfree or version3 parts |
-| miniaudio | 0.11.26 | MIT No Attribution |
+| FFmpeg (avutil, avcodec, avformat, swresample) | 9.0.3 | LGPL-2.1-or-later (no GPL, nonfree or version3 components) |
+| miniaudio | 0.11.26 | MIT-0 (MIT No Attribution) |
+
+This software uses code from FFmpeg (https://ffmpeg.org/).
+The corresponding unmodified source archive and build configuration are included
+in Hibiki.Audio.FFmpeg.Native and are to accompany its GitHub releases.
+Each native package includes the applicable license text in licenses/.
+See Hibiki.Audio.Native/LICENSING.md in the repository (LICENSING.md in each
+native package) for source, build and library replacement instructions.

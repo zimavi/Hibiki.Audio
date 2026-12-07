@@ -1,0 +1,42 @@
+"""Check the native NuGet archives produced by the release pack job."""
+import hashlib
+import sys
+from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+root = Path(__file__).resolve().parent.parent
+packages = Path(sys.argv[1])
+for component in ("FFmpeg", "Miniaudio"):
+    name = f"Hibiki.Audio.{component}.Native"
+    project = root / "Hibiki.Audio.Native" / name
+    version = (project / "version.txt").read_text().strip()
+    assets = ElementTree.parse(project / f"{name}.csproj").find(".//NativeAsset")
+    expected = {asset.strip() for asset in assets.attrib["Include"].split(";")}
+    with ZipFile(packages / f"{name}.{version}.nupkg") as package:
+        files = set(package.namelist())
+        if {file for file in files if file.startswith("runtimes/")} != expected:
+            raise SystemExit(f"{name}: native asset paths do not match the project")
+        required = {"LICENSE.txt", "NOTICE", "README.md", "LICENSING.md",
+                    "THIRD-PARTY-NOTICES.md", "lib/net10.0/_._"}
+        if component == "FFmpeg":
+            required |= {"licenses/FFmpeg-LGPL-2.1.txt", "source/ffmpeg-9.0.3.tar.xz",
+                         "source/scripts/build-ffmpeg.sh",
+                         "source/Hibiki.Audio.Native/shim/hibiki_ffmpeg.c",
+                         "source/Hibiki.Audio.Native/shim/hibiki_ffmpeg.h",
+                         "source/Hibiki.Audio.Native/tests/ffmpeg_smoke.c"}
+            records = [f"source/configure-{rid}.txt"
+                       for rid in ("win-x64", "linux-x64", "osx-arm64")]
+            required.update(records)
+        else:
+            required.add("licenses/miniaudio-MIT-0.txt")
+        if missing := required - files:
+            raise SystemExit(f"{name}: missing {sorted(missing)}")
+        if any(file.startswith("lib/") and file.endswith(".dll") for file in files):
+            raise SystemExit(f"{name}: unexpected managed assembly")
+        if component == "FFmpeg":
+            digest = hashlib.sha256(package.read("source/ffmpeg-9.0.3.tar.xz")).hexdigest()
+            for record in records:
+                if f"Source SHA-256: {digest}" not in package.read(record).decode():
+                    raise SystemExit(f"{name}: archive does not match {record}")
+        print(f"Verified {name}: {len(expected)} native assets and corresponding notices/source")

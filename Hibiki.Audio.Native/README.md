@@ -65,6 +65,16 @@ DSD is reported at its one-bit rate (2822400 Hz for DSD64) and played converted 
 - The linux-x64 libraries need glibc 2.35 or newer (checked for a build on Ubuntu 24.04; releases are to be built on
   22.04).
 
+## Native NuGet packages
+
+Each native package carries all three supported RIDs under runtimes/<rid>/native.
+Packing fails unless every required shared library exists. Regular source builds
+can still use only the native files available locally. The FFmpeg build also
+produces source/ under its packaging project with the verified source archive,
+LGPL license and per-RID build records. The native packages include their
+applicable license and notices; FFmpeg's package includes its corresponding source.
+See [LICENSING.md](LICENSING.md).
+
 ## Choices
 
 - Playback only. miniaudio's decoder, encoder, engine and generators are compiled out.

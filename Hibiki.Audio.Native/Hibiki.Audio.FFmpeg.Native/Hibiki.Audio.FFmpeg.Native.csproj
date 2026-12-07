@@ -3,12 +3,45 @@
        folder (it is git-ignored); anything that references this project gets the files in its output. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt').Trim())</Version>
     <Description>Native FFmpeg libraries and the Hibiki decoding wrapper.</Description>
     <PackageLicenseExpression>Apache-2.0 AND LGPL-2.1-or-later</PackageLicenseExpression>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="runtimes\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <NativeAsset Include="runtimes/win-x64/native/hibiki_ffmpeg.dll;
+                          runtimes/win-x64/native/avcodec-hibiki-63.dll;
+                          runtimes/win-x64/native/avformat-hibiki-63.dll;
+                          runtimes/win-x64/native/avutil-hibiki-61.dll;
+                          runtimes/win-x64/native/swresample-hibiki-7.dll;
+                          runtimes/linux-x64/native/libhibiki_ffmpeg.so;
+                          runtimes/linux-x64/native/libavcodec-hibiki.so.63;
+                          runtimes/linux-x64/native/libavformat-hibiki.so.63;
+                          runtimes/linux-x64/native/libavutil-hibiki.so.61;
+                          runtimes/linux-x64/native/libswresample-hibiki.so.7;
+                          runtimes/osx-arm64/native/libhibiki_ffmpeg.dylib;
+                          runtimes/osx-arm64/native/libavcodec-hibiki.63.dylib;
+                          runtimes/osx-arm64/native/libavformat-hibiki.63.dylib;
+                          runtimes/osx-arm64/native/libavutil-hibiki.61.dylib;
+                          runtimes/osx-arm64/native/libswresample-hibiki.7.dylib" />
+    <None Include="@(NativeAsset->Exists())"
+          CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="%(Identity)" />
+    <None Include="_._" Pack="true" PackagePath="lib/net10.0/" />
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="../LICENSING.md" Pack="true" PackagePath="/" />
+    <None Include="source/COPYING.LGPLv2.1" Pack="true" PackagePath="licenses/FFmpeg-LGPL-2.1.txt" />
+    <None Include="source/configure-*.txt" Pack="true" PackagePath="source/" />
+    <None Include="source/ffmpeg-9.0.3.tar.xz" Pack="true" PackagePath="source/" />
+    <None Include="../../scripts/build-ffmpeg.sh" Pack="true" PackagePath="source/scripts/" />
+    <None Include="../shim/hibiki_ffmpeg.c;../shim/hibiki_ffmpeg.h" Pack="true" PackagePath="source/Hibiki.Audio.Native/shim/" />
+    <None Include="../tests/ffmpeg_smoke.c" Pack="true" PackagePath="source/Hibiki.Audio.Native/tests/" />
   </ItemGroup>
+  <!-- A source checkout can build with just the host RID (or none), but a NuGet release must be complete. -->
+  <Target Name="ValidateNativePackage" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('%(NativeAsset.Identity)')" Text="Missing native package asset: %(NativeAsset.Identity). Build all supported RIDs before packing." />
+    <Error Condition="!Exists('source/COPYING.LGPLv2.1') Or !Exists('source/ffmpeg-9.0.3.tar.xz') Or !Exists('source/configure-win-x64.txt') Or !Exists('source/configure-linux-x64.txt') Or !Exists('source/configure-osx-arm64.txt')"
+           Text="Missing FFmpeg corresponding source, license or build configuration. Run scripts/build-ffmpeg.sh on all supported platforms before packing." />
+  </Target>
 </Project>
