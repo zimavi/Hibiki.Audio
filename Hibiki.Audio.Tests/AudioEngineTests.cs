@@ -100,7 +100,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
         // The device ran to take up the new source and is stopped once that is done.
         await Eventually(() => !Device.Running, "the idle device to stop");
         Assert.Equal(1, Device.Starts);
-        Assert.Equal("Closed>Stopped", Events());
+        await Eventually(() => Events() == "Closed>Stopped", "the event");
     }
 
     [Fact]
@@ -185,6 +185,8 @@ public sealed class AudioEngineTests : IAsyncLifetime
         await _engine.CloseAsync(TestContext.Current.CancellationToken);
         await _engine.CloseAsync(TestContext.Current.CancellationToken);
 
+        // Events come later, on a thread of their own; disposing waits for the last, so none can be missed.
+        await _engine.DisposeAsync();
         Assert.Equal("Closed>Stopped, Stopped>Playing, Playing>Closed", Events());
     }
 
@@ -318,6 +320,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
         await _engine.PlayAsync(TestContext.Current.CancellationToken);
         await InState(AudioEngineState.Faulted);
         await Eventually(() => !Device.Running, "the device to stop");
+        await Eventually(() => { lock (_errors) return _errors.Count > 0; }, "the error");
 
         Assert.Equal("damaged", Assert.Single(_errors).Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));
