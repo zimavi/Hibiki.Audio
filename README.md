@@ -16,8 +16,8 @@ Requires .NET 10. Supported native targets:
 | linux-x64 | PulseAudio or ALSA | glibc 2.35 |
 | osx-arm64 | CoreAudio | macOS 15, Apple Silicon |
 
-When the prerelease is available on [NuGet.org](https://www.nuget.org/packages/Hibiki.Audio.Full), install both
-default backends and their native libraries with one command:
+Install both default backends and their native libraries from
+[NuGet.org](https://www.nuget.org/packages/Hibiki.Audio.Full) with one command:
 
 ```bash
 dotnet add package Hibiki.Audio.Full --prerelease
@@ -26,7 +26,6 @@ dotnet add package Hibiki.Audio.Full --prerelease
 Applications that need only the engine can use `Hibiki.Audio`; choose `Hibiki.Audio.Miniaudio` and/or
 `Hibiki.Audio.FFmpeg` separately as needed. Each backend brings its respective native package and the core.
 Native libraries are selected by runtime identifier; no separate native build is necessary when consuming these packages.
-Before the first publication, use the source-build instructions below or the packages from a successful CI run.
 
 ```csharp
 using Hibiki.Audio;
