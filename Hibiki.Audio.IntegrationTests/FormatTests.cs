@@ -56,7 +56,7 @@ public sealed class FormatTests : IDisposable
     [InlineData("tone.tta", "tta", 16, 132300, 132300, 0, 0.0001)]
     [InlineData("tone.mp3", "mp3", null, 132300, 132300, 0, 0.0001)]
     [InlineData("tone.m4a", "aac", null, 132300, 132300, 0, 0.02)]
-    [InlineData("tone.aac", "aac", null, 135414, 134144, 1024, 0.02)]
+    [InlineData("tone.aac", "aac", null, 134144, 134144, 1024, 0.02)]
     [InlineData("tone.ogg", "vorbis", null, 132300, 132300, 0, 0.0001)]
     [InlineData("tone.opus", "opus", null, 144000, 144000, 0, 0.0001)]
     [InlineData("tone.wma", "wmav2", null, 132300, 131072, -2048, 0.0001)]
@@ -96,6 +96,22 @@ public sealed class FormatTests : IDisposable
         using var unread = Open(Fixture(file), rate);
         unread.Seek(90001);
         Assert.InRange(LargestDifference(all.AsSpan(90001 * 2), ReadAll(unread)), 0, (float)seekError);
+    }
+
+    [Fact]
+    public void A_length_an_MP3_does_not_say_is_found_by_reading_it_through()
+    {
+        using var decoder = Open(Fixture("tone-vbr.mp3"), 44100);
+        var length = decoder.Length;
+        var all = ReadAll(decoder);
+
+        Assert.Equal(all.Length / 2, length);
+        Assert.InRange(all.Length / 2, SourceFrames, SourceFrames + 4000); // with what the encoder adds
+
+        decoder.Seek(100001);
+        var rest = ReadAll(decoder);
+        Assert.Equal(all.Length / 2 - 100001, rest.Length / 2);
+        Assert.InRange(LargestDifference(all.AsSpan(100001 * 2), rest), 0, 0.0001f);
     }
 
     [Fact]

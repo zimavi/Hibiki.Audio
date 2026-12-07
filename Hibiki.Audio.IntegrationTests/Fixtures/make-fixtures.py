@@ -24,6 +24,8 @@ FFMPEG_FILES = {
     "tone.wv": ["-c:a", "wavpack"],
     "tone.tta": ["-c:a", "tta"],
     "tone.mp3": ["-c:a", "libmp3lame", "-b:a", "192k"],
+    # Silent, then the tone, at a variable bit rate and with no header to say how long: guessing from the start goes wrong.
+    "tone-vbr.mp3": ["-af", "volume=0:enable='lt(t,1.5)'", "-c:a", "libmp3lame", "-q:a", "2", "-write_xing", "0"],
     "tone.m4a": ["-c:a", "aac", "-b:a", "160k"],
     "tone.aac": ["-c:a", "aac", "-b:a", "160k", "-f", "adts"],
     "tone.ogg": ["-c:a", "libvorbis", "-q:a", "5"],
