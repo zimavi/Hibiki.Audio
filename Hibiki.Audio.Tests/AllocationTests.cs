@@ -14,6 +14,8 @@ public class AllocationTests
         pipeline.Register(AudioPipelineStage.PreProcessing, new GainProcessor(0.5f));
         pipeline.Register(AudioPipelineStage.PostProcessing, new BalanceProcessor(0.25f));
         pipeline.Register(AudioPipelineStage.Character, static (Span<float> s, in AudioProcessingContext _) => s[0] += 0);
+        var equalizer = new ParametricEqualizer { Bands = [new EqualizerBand(EqualizerFilterType.Peak, 1000, GainDb: 3)] };
+        pipeline.Register(AudioPipelineStage.Character, equalizer);
         pipeline.RegisterTap(AudioPipelineStage.PostProcessing, taps.Write);
         var samples = TestAudio.Sine(512);
         var received = new float[taps.MaximumSamples];
@@ -32,6 +34,7 @@ public class AllocationTests
         Block();
         leaving.Dispose();
         pipeline.Register(AudioPipelineStage.Spatial, static (Span<float> s, in AudioProcessingContext _) => s[0] += 0);
+        equalizer.Bands = [new EqualizerBand(EqualizerFilterType.LowPass, 5000, Slope: 48)]; // and a filter moving
 
         before = GC.GetAllocatedBytesForCurrentThread();
         pipeline.Process(samples, in context);
