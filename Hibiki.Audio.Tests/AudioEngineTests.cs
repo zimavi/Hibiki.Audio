@@ -1,9 +1,8 @@
 using Hibiki.Audio.Backends;
-using Hibiki.Audio.Buffering;
 
 namespace Hibiki.Audio.Tests;
 
-public abstract class AudioEngineTests(bool native) : IAsyncLifetime
+public sealed class AudioEngineTests : IAsyncLifetime
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
@@ -14,7 +13,7 @@ public abstract class AudioEngineTests(bool native) : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        _engine = new AudioEngineBuilder().UseOutput(_backend).WithStorage(native ? SampleStorage.Native : SampleStorage.Managed).Build();
+        _engine = new AudioEngineBuilder().UseOutput(_backend).Build();
         _engine.StateChanged += (_, e) => Record($"{e.Previous}>{e.Current}");
         _engine.Ended += (_, _) => Record("Ended");
         _engine.Error += (_, e) =>
@@ -426,13 +425,12 @@ public abstract class AudioEngineTests(bool native) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Disposing_while_playing_stops_the_device_and_decoder_before_the_ring_goes()
+    public async Task Disposing_while_playing_and_seeking_releases_everything_every_time()
     {
-        // With native storage a ring freed under a running callback or decoder thread would crash the process.
         for (var i = 0; i < 40; i++)
         {
             var backend = new VirtualOutputBackend();
-            var engine = new AudioEngineBuilder().UseOutput(backend).WithStorage(native ? SampleStorage.Native : SampleStorage.Managed).Build();
+            var engine = new AudioEngineBuilder().UseOutput(backend).Build();
             await engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
             await engine.PlayAsync(TestContext.Current.CancellationToken);
             await Task.Delay(i % 7, TestContext.Current.CancellationToken);
@@ -528,7 +526,3 @@ public abstract class AudioEngineTests(bool native) : IAsyncLifetime
         }
     }
 }
-
-public sealed class ManagedAudioEngineTests() : AudioEngineTests(false);
-
-public sealed class NativeAudioEngineTests() : AudioEngineTests(true);

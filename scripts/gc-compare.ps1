@@ -1,4 +1,4 @@
-# Compares Workstation and Server GC, and managed and native storage for the ring, in Hibiki.Audio.DropoutTest.
+# Compares Workstation and Server GC in Hibiki.Audio.DropoutTest.
 #
 # Runs one after another (never at the same time). The GC mode is chosen the way a host application would, through
 # the environment (DOTNET_gcServer); the tool itself never changes it. Every run has the same load (large arrays on:
@@ -23,10 +23,9 @@ dotnet build $project -c Release | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
 function Invoke-Run {
-    param([string]$Label, [bool]$Server, [bool]$Native)
+    param([string]$Label, [bool]$Server)
 
     $arguments = @('--minutes', $Minutes, '--warmup', 5, '--periods', $Periods, '--label', $Label, '--summary-file', $summary)
-    if ($Native) { $arguments += '--native-buffers' }
     if ($Device) { $arguments += @('--device', $Device) }
 
     $log = Join-Path $OutDir "$Label.log"
@@ -51,10 +50,8 @@ function Invoke-Run {
 }
 
 $runs = @()
-$runs += Invoke-Run -Label 'workstation-managed' -Server $false -Native $false
-$runs += Invoke-Run -Label 'workstation-native' -Server $false -Native $true
-$runs += Invoke-Run -Label 'server-managed' -Server $true -Native $false
-$runs += Invoke-Run -Label 'server-native' -Server $true -Native $true
+$runs += Invoke-Run -Label 'workstation' -Server $false
+$runs += Invoke-Run -Label 'server' -Server $true
 
 function Format-Reasons($r) { ($r.reasons | ForEach-Object { '{0} {1}x max {2} ms' -f $_.Name, $_.Count, $_.maxMs }) -join '; ' }
 
@@ -64,11 +61,11 @@ $report += ''
 $report += ('Device: {0} ({1}). {2} min per run, {3} periods of {4} frames ({5} ms), large arrays on, {6} logical processors, one run after another, silent output. GC mode set through DOTNET_gcServer only.' -f $runs[0].device, $runs[0].audioSystem, $Minutes, $runs[0].periods, $runs[0].periodFrames, $runs[0].bufferMs, $runs[0].logicalProcessors)
 $report += ''
 $report += '## Dropouts and pauses'
-$report += '| Run | GC | Ring samples | Late | Ring underruns | Longest gap | Longest pause | p99 pause | Pauses > 10 ms | Total pause | Gen 0/1/2 | Result |'
-$report += '|---|---|---|---|---|---|---|---|---|---|---|---|'
+$report += '| Run | GC | Late | Ring underruns | Longest gap | Longest pause | p99 pause | Pauses > 10 ms | Total pause | Gen 0/1/2 | Result |'
+$report += '|---|---|---|---|---|---|---|---|---|---|---|'
 foreach ($r in $runs) {
-    $report += ('| {0} | {1} | {2} | {3} | {4} | {5} ms | {6} ms | {7} ms | {8} | {9} ms | {10}/{11}/{12} | {13} |' -f
-        $r.label, $(if ($r.gcServer) { 'server' } else { 'workstation' }), $r.sampleStorage, $r.lateCallbacks, $r.ringUnderruns, $r.longestGapMs, $r.pauseMaxMs,
+    $report += ('| {0} | {1} | {2} | {3} | {4} ms | {5} ms | {6} ms | {7} | {8} ms | {9}/{10}/{11} | {12} |' -f
+        $r.label, $(if ($r.gcServer) { 'server' } else { 'workstation' }), $r.lateCallbacks, $r.ringUnderruns, $r.longestGapMs, $r.pauseMaxMs,
         $r.pauseP99Ms, $r.pausesOver10Ms, $r.totalPauseMs, $r.gen0, $r.gen1, $r.gen2, $(if ($r.passed) { 'pass' } else { 'DROPOUTS' }))
 }
 $report += ''

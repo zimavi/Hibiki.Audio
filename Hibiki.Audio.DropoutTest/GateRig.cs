@@ -20,7 +20,7 @@ internal sealed class GateRig : IDisposable
     private const int PrefillFrames = 4800; // 100 ms
     private const int FeedFrames = 480;
 
-    private readonly PcmRingBuffer _ring;
+    private readonly PcmRingBuffer _ring = new(Format.Channels, RingFrames);
     private readonly AudioPipeline _pipeline = new(Format, BufferFrames);
     private readonly AudioTapBuffer _taps = new(Format, BufferFrames, 64);
     private readonly Thread _feeder;
@@ -28,9 +28,8 @@ internal sealed class GateRig : IDisposable
     private volatile bool _stopping;
     private double _analysisLevel;
 
-    public GateRig(IAudioOutputBackend backend, string? deviceId, float volume, SampleStorage storage = SampleStorage.Managed)
+    public GateRig(IAudioOutputBackend backend, string? deviceId, float volume)
     {
-        _ring = new PcmRingBuffer(Format.Channels, RingFrames, storage);
         _feeder = new Thread(Feed) { IsBackground = true, Name = "gate feeder" };
         _analysis = new Thread(Analyse) { IsBackground = true, Name = "gate analysis" };
 
@@ -40,10 +39,9 @@ internal sealed class GateRig : IDisposable
         }
         catch
         {
-            // The threads and what they use go in the order Dispose uses; there is no device yet.
+            // There is no device yet; the threads and what they use go in the order Dispose uses.
             StopThreads();
             _pipeline.Dispose();
-            _ring.Dispose();
             throw;
         }
     }
@@ -90,11 +88,10 @@ internal sealed class GateRig : IDisposable
 
     public void Dispose()
     {
-        // Device first (no callback runs after it), then the threads, and only then what they all use.
+        // Device first (no callback runs after it), then the threads, and only then the processors.
         Device.Dispose();
         StopThreads();
         _pipeline.Dispose();
-        _ring.Dispose();
     }
 
     private void StopThreads()

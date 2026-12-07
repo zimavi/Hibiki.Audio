@@ -61,7 +61,6 @@ public sealed class AudioEngine : IAsyncDisposable
     private readonly AudioFormat _format;
     private readonly IAudioOutputBackend _output;
     private readonly IAudioOutputDevice _device;
-    private readonly PcmRingBuffer _ring;
     private readonly AudioPipeline _pipeline;
     private readonly OutputSafetyStage _safety;
     private readonly AudioRenderer _renderer;
@@ -89,27 +88,15 @@ public sealed class AudioEngine : IAsyncDisposable
         AudioFormat format,
         int ringFrames,
         int prefillFrames,
-        int periodFrames,
-        SampleStorage storage = SampleStorage.Managed)
+        int periodFrames)
     {
         _format = format;
         _output = output;
         _pipeline = new AudioPipeline(format, periodFrames);
         _safety = new OutputSafetyStage(format);
 
-        // Whatever fails below, what was made is released in the order that keeps it safe: the device first (no
-        // callback runs after it), then the worker thread, and only then what they used.
-        try
-        {
-            _ring = new PcmRingBuffer(format.Channels, ringFrames, storage);
-        }
-        catch
-        {
-            _pipeline.Dispose();
-            throw;
-        }
-
-        _renderer = new AudioRenderer(_ring, _pipeline, _safety, format, periodFrames, prefillFrames);
+        var ring = new PcmRingBuffer(format.Channels, ringFrames);
+        _renderer = new AudioRenderer(ring, _pipeline, _safety, format, periodFrames, prefillFrames);
 
         try
         {
@@ -118,20 +105,18 @@ public sealed class AudioEngine : IAsyncDisposable
         catch
         {
             _pipeline.Dispose();
-            _ring.Dispose();
             throw;
         }
 
         try
         {
-            _worker = new DecoderWorker(_ring, _renderer, format, decoder, (generation, exception) =>
+            _worker = new DecoderWorker(ring, _renderer, format, decoder, (generation, exception) =>
                 Volatile.Write(ref _workerFailure, new WorkerFailure(generation, exception)));
         }
         catch
         {
             _device.Dispose();
             _pipeline.Dispose();
-            _ring.Dispose();
             throw;
         }
 
@@ -341,17 +326,14 @@ public sealed class AudioEngine : IAsyncDisposable
         await _stopMonitor.CancelAsync();
         await _monitor;
 
-        // The order matters. The device's callback reads the ring and runs the pipeline; the worker thread writes the
-        // ring. Neither may run when those go, so: device (returns once no callback runs), worker (joins its thread),
-        // then pipeline and ring. If the device cannot say it has stopped, what its callback uses is left alone.
+        // The order matters. The device's callback runs the pipeline, so the pipeline (and the processors in it) goes
+        // only after the device has returned from disposing: no callback runs then. If it cannot say it has stopped,
+        // the processors are left alone. The worker's disposal joins its thread.
         List<Exception>? failures = null;
         var deviceStopped = Release(_device, ref failures);
         Release(_worker, ref failures);
         if (deviceStopped)
-        {
             Release(_pipeline, ref failures);
-            Release(_ring, ref failures);
-        }
 
         _device.Notified -= OnDeviceNotified;
         Release(_output, ref failures);

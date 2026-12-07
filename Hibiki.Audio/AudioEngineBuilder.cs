@@ -1,5 +1,4 @@
 using Hibiki.Audio.Backends;
-using Hibiki.Audio.Buffering;
 
 namespace Hibiki.Audio;
 
@@ -17,7 +16,6 @@ public sealed class AudioEngineBuilder
     private TimeSpan _ring = TimeSpan.FromMilliseconds(500);
     private TimeSpan _prefill = TimeSpan.FromMilliseconds(100);
     private int _periodFrames = 512;
-    private SampleStorage _storage = SampleStorage.Managed;
 
     /// <summary>
     /// The audio system to play through, and optionally the device (an id from <see cref="IAudioOutputBackend.GetDevices"/>;
@@ -74,13 +72,6 @@ public sealed class AudioEngineBuilder
         return this;
     }
 
-    /// <summary>Where the ring keeps its samples. Internal while the managed and native storage are being compared.</summary>
-    internal AudioEngineBuilder WithStorage(SampleStorage storage)
-    {
-        _storage = storage;
-        return this;
-    }
-
     /// <summary>Opens the output device (stopped).</summary>
     /// <exception cref="InvalidOperationException">No output was given.</exception>
     /// <exception cref="AudioBackendException">The device cannot be opened.</exception>
@@ -93,7 +84,7 @@ public sealed class AudioEngineBuilder
         {
             var ringFrames = Math.Max(_periodFrames, (int)(_ring.TotalSeconds * _format.SampleRate));
             var prefillFrames = Math.Min(ringFrames, Math.Max(1, (int)(_prefill.TotalSeconds * _format.SampleRate)));
-            return new AudioEngine(output, _deviceId, _decoder, _format, ringFrames, prefillFrames, _periodFrames, _storage);
+            return new AudioEngine(output, _deviceId, _decoder, _format, ringFrames, prefillFrames, _periodFrames);
         }
         catch
         {

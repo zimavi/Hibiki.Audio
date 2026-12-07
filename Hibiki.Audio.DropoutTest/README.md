@@ -87,11 +87,12 @@ So with this load, buffering handles the young-collection tail, and only `Sustai
 handles the long blocking collection. A 43 ms buffer is not generous: the longest young pause seen in any run is 40 ms.
 Five or six periods were not validated for ten minutes.
 
-### Workstation or Server GC, managed or native ring: `scripts/gc-compare.ps1` (same machine, 2026-12-06)
+### Workstation or Server GC, and an experiment with an unmanaged ring (same machine, 2026-12-06)
 
 Four ten-minute runs, one after another, 6 periods (64 ms), large arrays on, 20 logical processors. Server GC is chosen
-the way a host would, with `DOTNET_gcServer=1`; the tool never sets it. `--native-buffers` keeps the ring's samples in
-`NativeMemory` instead of a `float[]`. Each configuration ran once.
+the way a host would, with `DOTNET_gcServer=1`; the tool never sets it. "Native" kept the ring's samples in
+`NativeMemory` instead of a `float[]`; that storage was removed afterwards because it changed nothing (it is in commit
+`683b1b5`). `scripts/gc-compare.ps1` now makes the two GC runs. Each configuration ran once.
 
 | Run | Late callbacks | Longest pause | p99 pause | Pauses over 10 ms | Total pause | Collections 0/1/2 | Peak heap | Peak committed | Peak fragmented | LOH (free inside) | Gen 2 (free inside) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -102,7 +103,7 @@ the way a host would, with `DOTNET_gcServer=1`; the tool never sets it. `--nativ
 
 - **Every run had a dropout.** In three of them it was a single blocking generation 2 collection, reason "large
   allocation" (the load's large-array churn): 1.60 s, 1.56 s and 1.96 s, at 5:57 and 5:54 under Workstation GC (the same
-  event as before, now reproduced a fifth and sixth time). The Server and native run had no such collection, and its one
+  event as before, now reproduced a fourth and fifth time). The Server and native run had no such collection, and its one
   dropout was a single 143 ms young collection (longest gap 133 ms against 64 ms). With one run each, whether Server GC
   avoids the long collection or that run was lucky is not known.
 - **Native against managed ring: no measurable difference** in either GC mode: the same pauses, collection counts,

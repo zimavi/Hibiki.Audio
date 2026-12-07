@@ -12,7 +12,7 @@ namespace Hibiki.Audio.DropoutTest;
 /// <param name="Gen2FragmentedBytes">Free space inside generation 2.</param>
 /// <param name="PinnedObjects">Pinned objects at the latest collection.</param>
 /// <param name="WorkingSetBytes">The process's working set.</param>
-/// <param name="PrivateBytes">The process's private memory (includes the native ring, when used).</param>
+/// <param name="PrivateBytes">The process's private memory.</param>
 internal readonly record struct HeapFigures(
     long HeapBytes,
     long CommittedBytes,
