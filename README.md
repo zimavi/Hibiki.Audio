@@ -27,6 +27,18 @@ dotnet test --project Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTest
 dotnet run -c Release --project Hibiki.Audio.Benchmarks -- --filter '*'   # ring, pipeline and audio callback; takes a while
 ```
 
+That the engine works compiled with NativeAOT is checked by publishing a test program and running it (`linux-x64` on
+Linux):
+
+```
+dotnet publish Hibiki.Audio.AotTest -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot
+artifacts/aot/Hibiki.Audio.AotTest
+```
+
+It needs the native libraries, and on Windows the Visual C++ build tools. If the restore stops on a vulnerability warning
+for `Microsoft.DotNet.ILCompiler`, update the .NET SDK. If linking says `vswhere.exe` is not recognized, add
+`C:\Program Files (x86)\Microsoft Visual Studio\Installer` to `PATH`.
+
 ## Trying it
 
 With the native libraries built, this plays a file and prints the keys: play/pause, seek, volume, the output device, a few

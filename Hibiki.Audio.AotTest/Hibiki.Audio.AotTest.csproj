@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Does the engine work compiled ahead of time? Publish this with NativeAOT and run what comes out; it fails if run
+       any other way. Silent: it plays to miniaudio's null device.
+         dotnet publish Hibiki.Audio.AotTest -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot
+       PublishAot is not set here: every build of the solution would then restore the AOT compiler. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio.FFmpeg\Hibiki.Audio.FFmpeg.csproj" />
+    <ProjectReference Include="..\Hibiki.Audio.Miniaudio\Hibiki.Audio.Miniaudio.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\Hibiki.Audio.IntegrationTests\Fixtures\tone*" Link="Fixtures\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

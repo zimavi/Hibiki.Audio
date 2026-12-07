@@ -67,8 +67,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
+            rid: linux-x64
             script: bash scripts/build-native.sh
           - os: windows-latest
+            rid: win-x64
             script: pwsh scripts/build-native.ps1
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -94,3 +96,8 @@ jobs:
       - run: dotnet build Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release
 
       - run: dotnet test --project Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release --no-build
+
+      # The libraries once more, compiled ahead of time, for what only breaks without a JIT. Null device.
+      - run: dotnet publish Hibiki.Audio.AotTest -c Release -r ${{ matrix.rid }} -p:PublishAot=true -o artifacts/aot
+
+      - run: ./artifacts/aot/Hibiki.Audio.AotTest
