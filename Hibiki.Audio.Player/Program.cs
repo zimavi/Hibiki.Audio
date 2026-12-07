@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using Hibiki.Audio;
 using Hibiki.Audio.Backends;
@@ -53,6 +54,7 @@ try
     Console.CancelKeyPress += (_, e) => (e.Cancel, quit) = (true, true);
     await engine.PlayAsync();
 
+    var status = Stopwatch.StartNew();
     while (!quit)
     {
         while (interactive && !quit && Console.KeyAvailable)
@@ -71,11 +73,17 @@ try
         while (messages.TryDequeue(out var message))
             WriteLine(message);
 
-        WriteStatus(engine);
+        if (status.ElapsedMilliseconds >= 100)
+        {
+            WriteStatus(engine);
+            status.Restart();
+        }
+
         if (!interactive && engine.State is AudioEngineState.Ended or AudioEngineState.Faulted)
             break;
 
-        await Task.Delay(100);
+        // Short, so that a key is acted on at once; the status line needs no such hurry.
+        await Task.Delay(10);
     }
 
     Console.WriteLine();
