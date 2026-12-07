@@ -3,8 +3,9 @@
 A cross-platform audio engine for .NET: FFmpeg decoding, miniaudio output, and a managed DSP pipeline.
 
 **Status: early.** The engine, the DSP pipeline and miniaudio output exist. The engine can play a custom
-`IAudioDecoder`, but it has only been tested against a virtual device, and files and streams cannot be played yet: the
-FFmpeg backend is not written. Nothing is published as a package.
+`IAudioDecoder`, but it has only been tested against a virtual device and miniaudio's silent null device, not heard
+through real hardware. Files and streams cannot be played yet: the FFmpeg backend is not written. Nothing is published
+as a package.
 
 ```
 dotnet build Hibiki.Audio.slnx

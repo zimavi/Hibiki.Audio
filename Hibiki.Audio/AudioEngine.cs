@@ -61,6 +61,7 @@ public sealed class AudioEngine : IAsyncDisposable
     private readonly AudioFormat _format;
     private readonly IAudioOutputBackend _output;
     private readonly IAudioOutputDevice _device;
+    private readonly PcmRingBuffer _ring;
     private readonly AudioPipeline _pipeline;
     private readonly OutputSafetyStage _safety;
     private readonly AudioRenderer _renderer;
@@ -95,8 +96,8 @@ public sealed class AudioEngine : IAsyncDisposable
         _pipeline = new AudioPipeline(format, periodFrames);
         _safety = new OutputSafetyStage(format);
 
-        var ring = new PcmRingBuffer(format.Channels, ringFrames);
-        _renderer = new AudioRenderer(ring, _pipeline, _safety, format, periodFrames, prefillFrames);
+        _ring = new PcmRingBuffer(format.Channels, ringFrames);
+        _renderer = new AudioRenderer(_ring,_pipeline, _safety, format, periodFrames, prefillFrames);
 
         try
         {
@@ -110,7 +111,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
         try
         {
-            _worker = new DecoderWorker(ring, _renderer, format, decoder, (generation, exception) =>
+            _worker = new DecoderWorker(_ring,_renderer, format, decoder, (generation, exception) =>
                 Volatile.Write(ref _workerFailure, new WorkerFailure(generation, exception)));
         }
         catch
@@ -130,7 +131,11 @@ public sealed class AudioEngine : IAsyncDisposable
     /// <summary>The source played to its end; raised just before the state becomes <see cref="AudioEngineState.Ended"/>.</summary>
     public event EventHandler? Ended;
 
-    /// <summary>The source or the output failed (the state becomes <see cref="AudioEngineState.Faulted"/>), or the audio thread reported a problem that did not stop playback.</summary>
+    /// <summary>
+    /// The source or the output failed (the state becomes <see cref="AudioEngineState.Faulted"/>), or something went
+    /// wrong that did not stop playback. A processor, callback or tap that throws is reported here once, with what it
+    /// threw: the same instance as its registration's <see cref="IAudioRegistration.Failure"/>.
+    /// </summary>
     public event EventHandler<AudioErrorEventArgs>? Error;
 
     public AudioEngineState State => _state;
@@ -183,6 +188,34 @@ public sealed class AudioEngine : IAsyncDisposable
 
     /// <summary>The source frame of the audio most recently handed to the pipeline, ahead of what is heard.</summary>
     public TimeSpan RenderedPosition => ToTime(_renderer.Position.Frame);
+
+    /// <summary>How far the source has been decoded, ahead of what is rendered; zero with nothing open.</summary>
+    public TimeSpan DecodedPosition => _loaded is null ? TimeSpan.Zero : ToTime(_worker.DecodedFrame);
+
+    /// <summary>
+    /// A snapshot for finding out why playback is not well. Cheap enough to poll; the figures are read one after
+    /// another while audio runs, so they need not agree to the frame.
+    /// </summary>
+    public AudioDiagnostics GetDiagnostics()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var output = _device.GetStats();
+
+        // The reader's position first: the writer's only grows, so the difference cannot come out negative.
+        var read = _ring.ReadPosition;
+        var buffered = _loaded is null ? 0 : Math.Min(_ring.WritePosition - read, _ring.Capacity);
+
+        return new AudioDiagnostics(
+            _renderer.UnderrunEvents,
+            _renderer.UnderrunFrames,
+            output.LateCallbacks,
+            output.LongestGap,
+            output.LongestCallback,
+            output.BufferDuration,
+            ToTime(buffered),
+            DecodedPosition,
+            _pipeline.BypassedCount);
+    }
 
     /// <summary>
     /// Closes whatever is open, then opens <paramref name="source"/> into <see cref="AudioEngineState.Stopped"/> at the
@@ -518,6 +551,9 @@ public sealed class AudioEngine : IAsyncDisposable
 
         // Nothing is rendering when the device is stopped, so retired processors can go.
         _pipeline.Collect(quiescent: !_deviceRunning);
+
+        foreach (var thrown in _pipeline.TakeFailures())
+            Enqueue(() => Error?.Invoke(this, new AudioErrorEventArgs(thrown)));
 
         var generation = Volatile.Read(ref _generation);
         var state = _state;

@@ -407,6 +407,80 @@ public sealed class AudioEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Diagnostics_are_empty_with_nothing_open()
+    {
+        var diagnostics = _engine.GetDiagnostics();
+
+        Assert.Equal((0L, 0L, TimeSpan.Zero, TimeSpan.Zero, 0),
+            (diagnostics.Underruns, diagnostics.UnderrunFrames, diagnostics.Buffered, diagnostics.DecodedPosition, diagnostics.BypassedProcessors));
+
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.CloseAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(TimeSpan.Zero, _engine.GetDiagnostics().Buffered);
+        Assert.Equal(TimeSpan.Zero, _engine.DecodedPosition);
+    }
+
+    [Fact]
+    public async Task Diagnostics_show_what_is_buffered_how_far_decoding_got_and_what_the_device_measured()
+    {
+        Device.Stats = new AudioOutputStats(10, 5120, 2, TimeSpan.FromMilliseconds(70), TimeSpan.FromMilliseconds(3), TimeSpan.FromMilliseconds(64));
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+
+        // Stopped: the ring fills and stays full, to within the decoder's chunk.
+        await Eventually(() => _engine.GetDiagnostics().Buffered > TimeSpan.FromMilliseconds(450), "the ring to fill");
+        var diagnostics = _engine.GetDiagnostics();
+
+        Assert.True(diagnostics.Buffered <= TimeSpan.FromMilliseconds(500));
+        Assert.Equal(diagnostics.Buffered, diagnostics.DecodedPosition);
+        Assert.Equal(diagnostics.DecodedPosition, _engine.DecodedPosition);
+        Assert.Equal((2L, 70d, 3d, 64d),
+            (diagnostics.LateCallbacks, diagnostics.LongestCallbackGap.TotalMilliseconds,
+                diagnostics.LongestCallback.TotalMilliseconds, diagnostics.DeviceBuffer.TotalMilliseconds));
+    }
+
+    [Fact]
+    public async Task A_decoder_that_cannot_keep_up_shows_as_underruns()
+    {
+        await _engine.OpenAsync(AudioSource.FromDecoder(format => new SlowDecoder(format)), TestContext.Current.CancellationToken);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+
+        await Eventually(() => _engine.GetDiagnostics() is { Underruns: > 0, UnderrunFrames: > 0 }, "an underrun");
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+    }
+
+    [Fact]
+    public async Task Everything_in_the_pipeline_that_throws_is_reported_once_and_counted_while_registered()
+    {
+        using var processor = _engine.Pipeline.Register(
+            Pipeline.AudioPipelineStage.Character, (_, in _) => throw new InvalidOperationException("effect"));
+        using var tap = _engine.Pipeline.RegisterTap(
+            Pipeline.AudioPipelineStage.PostProcessing, (_, in _) => throw new InvalidOperationException("tap"));
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => { lock (_errors) return _errors.Count >= 2; }, "both errors");
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["effect", "tap"], _errors.Select(e => e.Message));
+        Assert.Same(processor.Failure, _errors[0]);
+        Assert.Same(tap.Failure, _errors[1]);
+        Assert.Equal(AudioEngineState.Playing, _engine.State);
+        Assert.Equal(2, _engine.GetDiagnostics().BypassedProcessors);
+
+        processor.Dispose();
+        Assert.Equal(1, _engine.GetDiagnostics().BypassedProcessors);
+    }
+
+    [Fact]
+    public async Task Diagnostics_of_a_disposed_engine_throw()
+    {
+        await _engine.DisposeAsync();
+
+        Assert.Throws<ObjectDisposedException>(() => _engine.GetDiagnostics());
+    }
+
+    [Fact]
     public async Task Disposing_releases_everything_and_later_calls_throw()
     {
         var made = new List<ToneDecoder>();
@@ -498,6 +572,30 @@ public sealed class AudioEngineTests : IAsyncLifetime
         Assert.Throws<ArgumentOutOfRangeException>(() => new AudioEngineBuilder().WithPeriod(1));
     }
 
+    /// <summary>Gives 256 frames every 30 ms, far below real time.</summary>
+    private sealed class SlowDecoder(AudioFormat format) : IAudioDecoder
+    {
+        public AudioSourceInfo Info { get; } = new("slow", format.SampleRate, format.Channels);
+
+        public long? Length => null;
+
+        public bool CanSeek => false;
+
+        public int Read(Span<float> destination)
+        {
+            Thread.Sleep(30);
+            var frames = Math.Min(destination.Length / format.Channels, 1024);
+            destination[..(frames * format.Channels)].Fill(0.1f);
+            return frames;
+        }
+
+        public void Seek(long frame) => throw new NotSupportedException();
+
+        public void Dispose()
+        {
+        }
+    }
+
     private sealed class FailingDecoder(AudioFormat format) : IAudioDecoder
     {
         private int _given;
@@ -510,7 +608,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
 
         public int Read(Span<float> destination)
         {
-            var frames = Math.Min(destination.Length / format.Channels, 3000 - _given);
+            var frames = Math.Min(destination.Length / format.Channels, 30000 - _given); // more than the ring holds, so it fails while playing
             if (frames <= 0)
                 throw new InvalidOperationException("damaged");
 

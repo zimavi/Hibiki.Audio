@@ -11,6 +11,7 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
     private readonly List<Entry> _active = [];
     private readonly List<Entry> _retired = [];
     private Snapshot _snapshot = new([], 0);
+    private Entry? _failed; // entries that threw and have not been taken yet, newest first
     private long _renderedVersion;
     private long _sequence;
     private bool _disposed;
@@ -70,7 +71,7 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
             }
             catch (Exception exception)
             {
-                entry.Fail(exception);
+                Fail(entry, exception);
                 if (entry.Tap is null)
                     samples.Clear(); // half-processed audio could be anything
             }
@@ -95,11 +96,56 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
             }
             catch (Exception exception)
             {
-                entry.Fail(exception);
+                Fail(entry, exception);
             }
         }
 
         Volatile.Write(ref _renderedVersion, snapshot.Version);
+    }
+
+    /// <summary>Entries still registered that threw and are no longer called.</summary>
+    public int BypassedCount
+    {
+        get
+        {
+            lock (_gate)
+                return _active.Count(entry => entry.IsBypassed);
+        }
+    }
+
+    /// <summary>
+    /// Control thread. What entries threw while processing or resetting since the last call, oldest first, each once,
+    /// also when the entry has been removed since.
+    /// </summary>
+    public IReadOnlyList<Exception> TakeFailures()
+    {
+        var entry = Interlocked.Exchange(ref _failed, null);
+        if (entry is null)
+            return [];
+
+        List<Exception> failures = [];
+        for (; entry is not null; entry = entry.NextFailed)
+            failures.Add(entry.Failure!);
+
+        failures.Reverse();
+        return failures;
+    }
+
+    /// <summary>
+    /// Rendering thread, once per entry (a bypassed entry is not called again). Links the entry into a list without a
+    /// lock or an allocation.
+    /// </summary>
+    private void Fail(Entry entry, Exception exception)
+    {
+        entry.Fail(exception);
+
+        Entry? head;
+        do
+        {
+            head = Volatile.Read(ref _failed);
+            entry.NextFailed = head;
+        }
+        while (Interlocked.CompareExchange(ref _failed, entry, head) != head);
     }
 
     /// <summary>Control thread. Disposes removed processors the renderer can no longer reach.</summary>
@@ -223,6 +269,7 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
         public IAudioProcessor? Processor { get; } = processor;
         public AudioTapCallback? Tap { get; } = tap;
         public long RemovedInVersion { get; set; }
+        public Entry? NextFailed { get; set; }
 
         public bool IsBypassed => _bypassed;
         public Exception? Failure => Volatile.Read(ref _failure);

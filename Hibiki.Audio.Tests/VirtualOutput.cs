@@ -92,7 +92,10 @@ internal sealed class VirtualOutputDevice(AudioFormat format, int periodFrames, 
         Interlocked.Increment(ref _stops);
     }
 
-    public AudioOutputStats GetStats() => default;
+    /// <summary>What <see cref="GetStats"/> reports: a virtual device measures nothing itself.</summary>
+    public AudioOutputStats Stats { get; set; }
+
+    public AudioOutputStats GetStats() => Stats;
 
     public void Dispose()
     {
