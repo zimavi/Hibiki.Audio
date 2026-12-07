@@ -2,14 +2,37 @@
 
 A cross-platform audio engine for .NET: FFmpeg decoding, miniaudio output, and a managed DSP pipeline.
 
-**Status: early.** The engine, the DSP pipeline and miniaudio output exist. The engine can play a custom
-`IAudioDecoder`, but it has only been tested against a virtual device and miniaudio's silent null device, not heard
-through real hardware. Files and streams cannot be played yet: the FFmpeg backend is not written. Nothing is published
-as a package.
+**Status: early.** The engine, the DSP pipeline, miniaudio output and FFmpeg file decoding exist, but it has only been
+tested against a virtual device and miniaudio's silent null device, not heard through real hardware. Of the file formats
+only WAV is tested. Managed streams cannot be played yet. Nothing is published as a package.
+
+```csharp
+using Hibiki.Audio;
+using Hibiki.Audio.FFmpeg;
+using Hibiki.Audio.Miniaudio;
+
+await using var engine = new AudioEngineBuilder().UseMiniaudio().UseFFmpeg().Build();
+await engine.OpenAsync(AudioSource.FromFile("song.flac"));
+await engine.PlayAsync();
+```
+
+The native libraries are not in the repository and have to be built first: `scripts/build-native.ps1` (Windows) or
+`scripts/build-native.sh` for output, and `scripts/build-ffmpeg.sh` (Linux or WSL) for decoding. See
+[Hibiki.Audio.Native](Hibiki.Audio.Native/README.md).
 
 ```
 dotnet build Hibiki.Audio.slnx
 dotnet test --project Hibiki.Audio.Tests/Hibiki.Audio.Tests.csproj
+dotnet test --project Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj   # needs the native libraries
+```
+
+## Trying it
+
+With the native libraries built, this plays a file and prints the keys: play/pause, seek, volume, a few crude effects to
+switch on and off, and a line of diagnostics.
+
+```
+dotnet run --project Hibiki.Audio.Player -c Release -- "path/to/song.flac"
 ```
 
 ## Garbage collection and the audio callback
