@@ -21,7 +21,7 @@ FFmpeg itself is unmodified. The native wrapper is separate source code.
 ### Corresponding source and rebuilding
 
 The native package includes the exact upstream source archive at
-source/ffmpeg-9.0.3.tar.xz, its LGPL license at licenses/FFmpeg-LGPL-2.1.txt,
+source/ffmpeg-9.0.3.tar.xz, its LGPL license at licenses/FFmpeg/COPYING.LGPLv2.1,
 the build script, the wrapper and its C smoke test, and the configure command
 and compiler information for each of win-x64, linux-x64 and osx-arm64.
 The same corresponding source and build records are to accompany native
@@ -61,7 +61,7 @@ may need to be re-signed after a local replacement.
 
 Hibiki.Audio.Miniaudio.Native incorporates miniaudio 0.11.26 under MIT No
 Attribution (MIT-0). Its exact license is included at
-licenses/miniaudio-MIT-0.txt. Its vendored source and Hibiki's wrapper are
+licenses/miniaudio/LICENSE.txt. Its vendored source and Hibiki's wrapper are
 available in the repository under Hibiki.Audio.Native/third_party/miniaudio
 and Hibiki.Audio.Native/shim. The native build scripts and CMake configuration
 are in the same repository.

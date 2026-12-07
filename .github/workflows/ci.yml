@@ -172,3 +172,33 @@ jobs:
           name: packages
           path: artifacts/packages/
           if-no-files-found: error
+
+  package-consumer:
+    name: packaged ${{ matrix.rid }}
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            rid: linux-x64
+          - os: windows-latest
+            rid: win-x64
+          - os: macos-15
+            rid: osx-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: artifacts/packages
+
+      - shell: pwsh
+        run: ./scripts/test-packages.ps1 -PackageDirectory artifacts/packages -Rid ${{ matrix.rid }}

@@ -31,7 +31,7 @@
     <None Include="_._" Pack="true" PackagePath="lib/net10.0/" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
     <None Include="../LICENSING.md" Pack="true" PackagePath="/" />
-    <None Include="source/COPYING.LGPLv2.1" Pack="true" PackagePath="licenses/FFmpeg-LGPL-2.1.txt" />
+    <None Include="source/COPYING.LGPLv2.1" Pack="true" PackagePath="licenses/FFmpeg/" />
     <None Include="source/configure-*.txt" Pack="true" PackagePath="source/" />
     <None Include="source/ffmpeg-9.0.3.tar.xz" Pack="true" PackagePath="source/" />
     <None Include="../../scripts/build-ffmpeg.sh" Pack="true" PackagePath="source/scripts/" />

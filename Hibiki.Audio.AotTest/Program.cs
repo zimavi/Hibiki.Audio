@@ -13,7 +13,9 @@ using Hibiki.Audio.Processors;
 var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
 var flac = Path.Combine(fixtures, "tone.flac");
 var failures = 0;
-Check(!RuntimeFeature.IsDynamicCodeSupported, "compiled ahead of time (publish with -p:PublishAot=true)");
+var expectJit = args.Contains("--jit", StringComparer.Ordinal);
+Check(RuntimeFeature.IsDynamicCodeSupported == expectJit,
+    expectJit ? "running with the JIT" : "compiled ahead of time (publish with -p:PublishAot=true)");
 
 var engine = new AudioEngineBuilder().UseOutput(MiniaudioOutputBackend.CreateNull()).UseFFmpeg().Build();
 var errors = new ConcurrentQueue<Exception>();

@@ -20,7 +20,7 @@ for component in ("FFmpeg", "Miniaudio"):
         required = {"LICENSE.txt", "NOTICE", "README.md", "LICENSING.md",
                     "THIRD-PARTY-NOTICES.md", "lib/net10.0/_._"}
         if component == "FFmpeg":
-            required |= {"licenses/FFmpeg-LGPL-2.1.txt", "source/ffmpeg-9.0.3.tar.xz",
+            required |= {"licenses/FFmpeg/COPYING.LGPLv2.1", "source/ffmpeg-9.0.3.tar.xz",
                          "source/scripts/build-ffmpeg.sh",
                          "source/Hibiki.Audio.Native/shim/hibiki_ffmpeg.c",
                          "source/Hibiki.Audio.Native/shim/hibiki_ffmpeg.h",
@@ -29,7 +29,7 @@ for component in ("FFmpeg", "Miniaudio"):
                        for rid in ("win-x64", "linux-x64", "osx-arm64")]
             required.update(records)
         else:
-            required.add("licenses/miniaudio-MIT-0.txt")
+            required.add("licenses/miniaudio/LICENSE.txt")
         if missing := required - files:
             raise SystemExit(f"{name}: missing {sorted(missing)}")
         if any(file.startswith("lib/") and file.endswith(".dll") for file in files):
