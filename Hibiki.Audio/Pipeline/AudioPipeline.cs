@@ -14,6 +14,7 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
     private Entry? _failed; // entries that threw and have not been taken yet, newest first
     private long _renderedVersion;
     private long _sequence;
+    private int _updates; // Update calls running; nothing is published until the outermost one ends
     private bool _disposed;
 
     public IAudioRegistration Register(
@@ -47,6 +48,36 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
     {
         ArgumentNullException.ThrowIfNull(tap);
         return Add(stage, priority, null, null, tap);
+    }
+
+    public void Update(Action changes)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            Entry[] active = [.. _active];
+            var retired = _retired.Count;
+            _updates++;
+            try
+            {
+                changes();
+            }
+            catch
+            {
+                _active.Clear();
+                _active.AddRange(active);
+                _retired.RemoveRange(retired, _retired.Count - retired);
+                throw;
+            }
+            finally
+            {
+                _updates--;
+                Publish();
+            }
+        }
     }
 
     /// <summary>Rendering thread. Runs the chain over one block; <c>context.Stage</c> is set per entry.</summary>
@@ -148,13 +179,19 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
         while (Interlocked.CompareExchange(ref _failed, entry, head) != head);
     }
 
-    /// <summary>Control thread. Disposes removed processors the renderer can no longer reach.</summary>
+    /// <summary>
+    /// Control thread. Disposes removed processors the renderer can no longer reach. Does nothing while another thread
+    /// is changing the chain: the engine calls this holding its command lock, which must not wait for that.
+    /// </summary>
     /// <param name="quiescent">Nothing is rendering, and nothing starts before this returns.</param>
     public void Collect(bool quiescent = false)
     {
         List<Entry> ready = [];
 
-        lock (_gate)
+        if (!_gate.TryEnter())
+            return;
+
+        try
         {
             var rendered = Volatile.Read(ref _renderedVersion);
             _retired.RemoveAll(entry =>
@@ -165,6 +202,10 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
                 ready.Add(entry);
                 return true;
             });
+        }
+        finally
+        {
+            _gate.Exit();
         }
 
         foreach (var entry in ready)
@@ -228,17 +269,21 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
             if (!_active.Remove(entry))
                 return;
 
-            Publish();
             if (entry.Processor is not null)
             {
-                entry.RemovedInVersion = _snapshot.Version;
+                entry.RemovedInVersion = _snapshot.Version + 1; // the first snapshot without it
                 _retired.Add(entry);
             }
+
+            Publish();
         }
     }
 
     private void Publish()
     {
+        if (_updates > 0)
+            return;
+
         Entry[] entries = [.. _active];
         Array.Sort(entries, static (a, b) => (a.Stage, a.Priority, a.Sequence).CompareTo((b.Stage, b.Priority, b.Sequence)));
         Volatile.Write(ref _snapshot, new Snapshot(entries, _snapshot.Version + 1));

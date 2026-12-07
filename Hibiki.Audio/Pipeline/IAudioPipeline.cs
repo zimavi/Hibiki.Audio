@@ -29,6 +29,17 @@ public interface IAudioPipeline
         AudioProcessingPriority priority = AudioProcessingPriority.Normal);
 
     IAudioRegistration RegisterTap(AudioPipelineStage stage, AudioTapCallback tap, int priority);
+
+    /// <summary>
+    /// Runs <paramref name="changes"/> and makes every registration and removal made in it take effect at the same
+    /// block. If it throws, none of them do: the chain stays as it was, and processors registered inside it stay with
+    /// the caller.
+    /// </summary>
+    /// <param name="changes">
+    /// Synchronous, registers and removes on this thread only, and waits for nothing: other threads' changes to the
+    /// pipeline wait until it returns.
+    /// </param>
+    void Update(Action changes);
 }
 
 /// <summary>

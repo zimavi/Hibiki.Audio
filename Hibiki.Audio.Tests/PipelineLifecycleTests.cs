@@ -52,6 +52,76 @@ public class PipelineLifecycleTests
     }
 
     [Fact]
+    public void Changes_made_in_an_update_all_take_effect_at_the_same_block()
+    {
+        var old = new SpyProcessor();
+        var added = new SpyProcessor();
+        var registration = _pipeline.Register(Stage, old);
+
+        _pipeline.Update(() =>
+        {
+            registration.Dispose();
+            _pipeline.Register(Stage, added);
+
+            _pipeline.Run(new float[8]); // a block in the middle of the update still runs the old chain
+            _pipeline.Collect();
+        });
+        Assert.Equal((1, 0, 0), (old.Processed, added.Processed, old.Disposed));
+
+        _pipeline.Collect();
+        Assert.Equal(0, old.Disposed); // no block has finished without it yet
+
+        _pipeline.Run(new float[8]);
+        _pipeline.Collect();
+        Assert.Equal((1, 1, 1), (old.Processed, added.Processed, old.Disposed));
+    }
+
+    [Fact]
+    public void An_update_that_throws_changes_nothing_and_leaves_its_processors_with_the_caller()
+    {
+        var old = new SpyProcessor();
+        var added = new SpyProcessor();
+        var registration = _pipeline.Register(Stage, old);
+
+        Assert.Throws<InvalidOperationException>(() => _pipeline.Update(() =>
+        {
+            registration.Dispose();
+            _pipeline.Register(Stage, added);
+            _pipeline.Register(Stage, new SpyProcessor { OnPrepare = () => throw new InvalidOperationException() });
+        }));
+        _pipeline.Run(new float[8]);
+        _pipeline.Collect(quiescent: true);
+
+        Assert.Equal((1, 0, 0, 0), (old.Processed, old.Disposed, added.Processed, added.Disposed));
+
+        _pipeline.Register(Stage, added); // not held on to
+        registration.Dispose(); // and the restored entry can still be removed
+        _pipeline.Run(new float[8]);
+        Assert.Equal((1, 1), (old.Processed, added.Processed));
+    }
+
+    [Fact]
+    public void An_inner_update_that_throws_takes_back_only_its_own_changes()
+    {
+        var kept = new SpyProcessor();
+        var dropped = new SpyProcessor();
+
+        _pipeline.Update(() =>
+        {
+            _pipeline.Register(Stage, kept);
+            Assert.Throws<InvalidOperationException>(() => _pipeline.Update(() =>
+            {
+                _pipeline.Register(Stage, dropped);
+                throw new InvalidOperationException();
+            }));
+            _pipeline.Run(new float[8]); // still nothing published
+        });
+        _pipeline.Run(new float[8]);
+
+        Assert.Equal((1, 0), (kept.Processed, dropped.Processed));
+    }
+
+    [Fact]
     public void A_removed_processor_is_disposed_at_once_when_nothing_renders()
     {
         var processor = new SpyProcessor();
