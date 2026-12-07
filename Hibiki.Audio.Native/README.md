@@ -38,6 +38,11 @@ The wrapper converts to float32 at the rate and channel count asked for, with FF
 (peaks over full scale are left for the engine's limiter), except that mono goes to both sides of stereo at full level.
 Damaged packets are skipped; 50 in a row, or an I/O error, is a failure.
 
+A seek opens the file again, starts decoding at least half a second early and drops what precedes the target, because
+FFmpeg's own seek within a file already read gives wrong audio in some formats. WMA loses its first 2048 samples and raw
+AAC (`.aac`) starts with the encoder's 1024 added ones, so their positions are shifted by that much against the source.
+DSD is reported at its one-bit rate (2822400 Hz for DSD64) and played converted to PCM.
+
 - Audio only: demuxers and decoders for WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE, WavPack,
   Musepack, TTA and DSD (the script lists them). No muxers, no encoders, no network; the only protocol is `file`.
 - LGPL 2.1 or later: no GPL, nonfree or version3 parts. The script fails if the configuration says otherwise.

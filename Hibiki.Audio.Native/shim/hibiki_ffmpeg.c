@@ -11,14 +11,19 @@
 
 #define HBK_MAX_BAD_PACKETS 50
 
-struct hbk_ff_decoder {
+/* The opened file: replaced as a whole when decoding has to start over. */
+typedef struct hbk_input {
     AVFormatContext* format;
     AVCodecContext* codec;
+    int stream;
+} hbk_input;
+
+struct hbk_ff_decoder {
+    hbk_input input;
+    char* url;
     AVPacket* packet;
     AVFrame* frame;
-    int stream;
     hbk_ff_info info;
-    int64_t start;          /* the stream's first timestamp, in its time base */
     int32_t out_rate;
     int32_t out_channels;
 
@@ -38,6 +43,11 @@ struct hbk_ff_decoder {
     int flushed;            /* and the resampler has given up its last frames */
     int bad_packets;        /* in a row */
     int error;              /* sticky until a seek */
+
+    /* The time stamp of the first sample played, in the stream's time base. The stream's own start time is not it
+       everywhere: ASF says 0 and stamps the first sample some 90 ms in. */
+    int64_t origin;
+    int has_origin;
 
     /* After a seek: where the first decoded frame is has to be found out, then what precedes the target skipped. */
     int locating;
@@ -67,7 +77,7 @@ void hbk_ff_error_string(int32_t result, char* buffer, int32_t capacity)
 
 static void hbk_fill_info(hbk_ff_decoder* d)
 {
-    const AVStream* stream = d->format->streams[d->stream];
+    const AVStream* stream = d->input.format->streams[d->input.stream];
     const AVCodecParameters* parameters = stream->codecpar;
     const AVCodecDescriptor* descriptor = avcodec_descriptor_get(parameters->codec_id);
     const AVRational frames = { 1, d->out_rate };
@@ -81,73 +91,90 @@ static void hbk_fill_info(hbk_ff_decoder* d)
         info->bits_per_sample = parameters->bits_per_raw_sample > 0 ? parameters->bits_per_raw_sample
                                                                     : parameters->bits_per_coded_sample;
     }
-    info->bit_rate = parameters->bit_rate > 0 ? parameters->bit_rate : d->format->bit_rate;
-    info->can_seek = d->format->pb != NULL && (d->format->pb->seekable & AVIO_SEEKABLE_NORMAL) != 0;
+    /* FFmpeg counts DSD in bytes of eight samples; the source is one bit at eight times that rate. */
+    switch (parameters->codec_id) {
+    case AV_CODEC_ID_DSD_LSBF:
+    case AV_CODEC_ID_DSD_MSBF:
+    case AV_CODEC_ID_DSD_LSBF_PLANAR:
+    case AV_CODEC_ID_DSD_MSBF_PLANAR:
+    case AV_CODEC_ID_DST:
+        info->sample_rate *= 8;
+        info->bits_per_sample = 1;
+        break;
+    default:
+        break;
+    }
+    info->bit_rate = parameters->bit_rate > 0 ? parameters->bit_rate : d->input.format->bit_rate;
+    info->can_seek = d->input.format->pb != NULL && (d->input.format->pb->seekable & AVIO_SEEKABLE_NORMAL) != 0;
 
     if (stream->duration != AV_NOPTS_VALUE && stream->duration > 0) {
         info->length = av_rescale_q(stream->duration, stream->time_base, frames);
-    } else if (d->format->duration != AV_NOPTS_VALUE && d->format->duration > 0) {
-        info->length = av_rescale(d->format->duration, d->out_rate, AV_TIME_BASE);
+    } else if (d->input.format->duration != AV_NOPTS_VALUE && d->input.format->duration > 0) {
+        info->length = av_rescale(d->input.format->duration, d->out_rate, AV_TIME_BASE);
     } else {
         info->length = -1;
     }
+    /* An Ogg Opus file's duration counts the pre-skip, which is never played. */
+    if (parameters->codec_id == AV_CODEC_ID_OPUS && strcmp(d->input.format->iformat->name, "ogg") == 0 &&
+        info->length > 0) {
+        info->length -= av_rescale(parameters->initial_padding, d->out_rate, parameters->sample_rate);
+    }
 }
 
-static int hbk_open(hbk_ff_decoder* d, const char* url)
+static void hbk_close_input(hbk_input* input)
+{
+    avcodec_free_context(&input->codec);
+    avformat_close_input(&input->format);
+}
+
+/* On failure the input holds whatever got made, for hbk_close_input. */
+static int hbk_open_input(hbk_input* input, const char* url)
 {
     const AVCodec* codec = NULL;
     const AVStream* stream;
     int result;
 
-    result = avformat_open_input(&d->format, url, NULL, NULL);
+    result = avformat_open_input(&input->format, url, NULL, NULL);
     if (result < 0) {
         return result;
     }
-    result = avformat_find_stream_info(d->format, NULL);
+    result = avformat_find_stream_info(input->format, NULL);
     if (result < 0) {
         return result;
     }
-    result = av_find_best_stream(d->format, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
+    result = av_find_best_stream(input->format, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
     if (result < 0) {
         return result;
     }
-    d->stream = result;
-    for (unsigned i = 0; i < d->format->nb_streams; i++) {
-        if ((int)i != d->stream) {
-            d->format->streams[i]->discard = AVDISCARD_ALL; /* cover pictures and the like */
+    input->stream = result;
+    for (unsigned i = 0; i < input->format->nb_streams; i++) {
+        if ((int)i != input->stream) {
+            input->format->streams[i]->discard = AVDISCARD_ALL; /* cover pictures and the like */
         }
     }
 
-    stream = d->format->streams[d->stream];
+    stream = input->format->streams[input->stream];
     if (stream->codecpar->sample_rate <= 0 || stream->codecpar->ch_layout.nb_channels <= 0) {
         return AVERROR_INVALIDDATA;
     }
 
-    d->codec = avcodec_alloc_context3(codec);
-    d->packet = av_packet_alloc();
-    d->frame = av_frame_alloc();
-    if (d->codec == NULL || d->packet == NULL || d->frame == NULL) {
+    input->codec = avcodec_alloc_context3(codec);
+    if (input->codec == NULL) {
         return AVERROR(ENOMEM);
     }
-    result = avcodec_parameters_to_context(d->codec, stream->codecpar);
+    result = avcodec_parameters_to_context(input->codec, stream->codecpar);
     if (result < 0) {
         return result;
     }
-    d->codec->pkt_timebase = stream->time_base; /* needed to trim encoder delay and padding */
-    result = avcodec_open2(d->codec, codec, NULL);
-    if (result < 0) {
-        return result;
-    }
-
-    d->start = stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0;
-    hbk_fill_info(d);
-    return 0;
+    input->codec->pkt_timebase = stream->time_base; /* needed to trim encoder delay and padding */
+    return avcodec_open2(input->codec, codec, NULL);
 }
+
+static int hbk_refill(hbk_ff_decoder* d);
 
 int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
 {
     hbk_ff_decoder* d;
-    char* url;
     size_t length;
     int result;
 
@@ -161,25 +188,42 @@ int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels
 
     av_log_set_level(AV_LOG_QUIET); /* a library has no business writing to the host's stderr */
 
-    /* "file:" so that a name with a colon in it is not taken for a protocol. */
-    length = strlen(path);
-    url = malloc(length + 6);
     d = calloc(1, sizeof(*d));
-    if (url == NULL || d == NULL) {
-        free(url);
-        free(d);
+    if (d == NULL) {
         return AVERROR(ENOMEM);
     }
-    memcpy(url, "file:", 5);
-    memcpy(url + 5, path, length + 1);
-
     d->out_rate = sample_rate;
     d->out_channels = channels;
-    result = hbk_open(d, url);
-    free(url);
+
+    /* "file:" so that a name with a colon in it is not taken for a protocol. */
+    length = strlen(path);
+    d->url = malloc(length + 6);
+    d->packet = av_packet_alloc();
+    d->frame = av_frame_alloc();
+    if (d->url == NULL || d->packet == NULL || d->frame == NULL) {
+        hbk_ff_close(d);
+        return AVERROR(ENOMEM);
+    }
+    memcpy(d->url, "file:", 5);
+    memcpy(d->url + 5, path, length + 1);
+
+    result = hbk_open_input(&d->input, d->url);
     if (result < 0) {
         hbk_ff_close(d);
         return result;
+    }
+
+    hbk_fill_info(d);
+
+    /* Decode the first block now, for its time stamp; it waits to be read. A file that fails here fails on reading. */
+    d->from_start = 1;
+    d->origin = d->input.format->streams[d->input.stream]->start_time;
+    if (d->origin == AV_NOPTS_VALUE) {
+        d->origin = 0;
+    }
+    result = hbk_refill(d);
+    if (result < 0 && result != AVERROR_EOF) {
+        d->error = result;
     }
 
     *out = d;
@@ -200,8 +244,8 @@ void hbk_ff_close(hbk_ff_decoder* decoder)
     av_channel_layout_uninit(&decoder->in_layout);
     av_frame_free(&decoder->frame);
     av_packet_free(&decoder->packet);
-    avcodec_free_context(&decoder->codec);
-    avformat_close_input(&decoder->format);
+    hbk_close_input(&decoder->input);
+    free(decoder->url);
     free(decoder->pending);
     free(decoder);
 }
@@ -305,9 +349,19 @@ static int hbk_convert(hbk_ff_decoder* d, const AVFrame* frame)
 
 /* ---- decoding and seeking ---- */
 
-static void hbk_reset(hbk_ff_decoder* d)
+/* Starts over by opening the file again, which every seek does first. Seeking within a file already read goes wrong in
+   FFmpeg: Ogg then stamps audio with the wrong time, Opus keeps its pre-skip, and AAC in MP4 loses the block that its
+   first one overlaps. */
+static int hbk_rewind(hbk_ff_decoder* d)
 {
-    avcodec_flush_buffers(d->codec);
+    hbk_input input = { 0 };
+    const int result = hbk_open_input(&input, d->url);
+    if (result < 0) {
+        hbk_close_input(&input);
+        return result;
+    }
+    hbk_close_input(&d->input);
+    d->input = input;
     swr_free(&d->resampler);
     d->pending_start = 0;
     d->pending_count = 0;
@@ -315,35 +369,33 @@ static void hbk_reset(hbk_ff_decoder* d)
     d->flushed = 0;
     d->bad_packets = 0;
     d->error = 0;
-}
-
-static int hbk_rewind(hbk_ff_decoder* d)
-{
-    int result = av_seek_frame(d->format, d->stream, d->start, AVSEEK_FLAG_BACKWARD);
-    if (result < 0) {
-        result = av_seek_frame(d->format, -1, 0, AVSEEK_FLAG_BYTE);
-    }
-    if (result < 0) {
-        return result;
-    }
-    hbk_reset(d);
     d->from_start = 1;
     return 0;
 }
 
-/* Finds what to skip, given the first frame decoded after a seek. Returns 1 if the seek overshot and decoding has
-   started again from the beginning. */
+/* Finds what to skip, given the first frame decoded after a seek. Returns 1 if decoding has started again from the
+   beginning: the seek overshot, gave no time stamp, or fell back to near the start, where time stamps leave out the
+   initial trim. */
 static int hbk_locate(hbk_ff_decoder* d)
 {
     const int64_t timestamp = d->frame->best_effort_timestamp;
-    const AVRational frames = { 1, d->out_rate };
     int64_t position = 0;
 
     if (!d->from_start) {
         if (timestamp != AV_NOPTS_VALUE) {
-            position = av_rescale_q(timestamp - d->start, d->format->streams[d->stream]->time_base, frames);
+            const AVRational time_base = d->input.format->streams[d->input.stream]->time_base;
+            const AVRational samples = { 1, d->frame->sample_rate };
+            const int64_t size = d->frame->nb_samples;
+            int64_t sample = av_rescale_q(timestamp - d->origin, time_base, samples);
+
+            /* A stamp coarser than a sample (ASF counts milliseconds) only points near the block; the codecs stamped
+               that way have blocks of one size. */
+            if (av_cmp_q(time_base, samples) > 0 && size > 0) {
+                sample = (sample + size / 2) / size * size;
+            }
+            position = av_rescale(sample, d->out_rate, d->frame->sample_rate);
         }
-        if (timestamp == AV_NOPTS_VALUE || position > d->target) {
+        if (timestamp == AV_NOPTS_VALUE || position > d->target || position < d->out_rate / 2) {
             const int result = hbk_rewind(d);
             return result < 0 ? result : 1;
         }
@@ -360,9 +412,15 @@ static int hbk_refill(hbk_ff_decoder* d)
 
     d->pending_start = 0;
     while (d->pending_count == 0) {
-        result = avcodec_receive_frame(d->codec, d->frame);
+        result = avcodec_receive_frame(d->input.codec, d->frame);
         if (result >= 0) {
             d->bad_packets = 0;
+            if (!d->has_origin) {
+                d->has_origin = 1;
+                if (d->frame->best_effort_timestamp != AV_NOPTS_VALUE) {
+                    d->origin = d->frame->best_effort_timestamp;
+                }
+            }
             if (d->locating) {
                 result = hbk_locate(d);
                 if (result != 0) {
@@ -412,13 +470,14 @@ static int hbk_refill(hbk_ff_decoder* d)
         if (d->draining) {
             return AVERROR_BUG;
         }
-        result = av_read_frame(d->format, d->packet);
+        result = av_read_frame(d->input.format, d->packet);
         if (result == AVERROR_EOF) {
-            if (d->format->pb != NULL && d->format->pb->error < 0 && d->format->pb->error != AVERROR_EOF) {
-                return d->format->pb->error;
+            const AVIOContext* io = d->input.format->pb;
+            if (io != NULL && io->error < 0 && io->error != AVERROR_EOF) {
+                return io->error;
             }
             d->draining = 1;
-            result = avcodec_send_packet(d->codec, NULL);
+            result = avcodec_send_packet(d->input.codec, NULL);
             if (result < 0 && result != AVERROR_EOF) {
                 return result;
             }
@@ -431,8 +490,8 @@ static int hbk_refill(hbk_ff_decoder* d)
             continue;
         }
 
-        if (d->packet->stream_index == d->stream) {
-            result = avcodec_send_packet(d->codec, d->packet);
+        if (d->packet->stream_index == d->input.stream) {
+            result = avcodec_send_packet(d->input.codec, d->packet);
         }
         av_packet_unref(d->packet);
         if (result < 0 && ++d->bad_packets >= HBK_MAX_BAD_PACKETS) {
@@ -487,7 +546,7 @@ int32_t hbk_ff_seek(hbk_ff_decoder* decoder, int64_t frame)
 {
     const AVRational frames = { 1, decoder->out_rate };
     int64_t early;
-    int result = -1;
+    int result;
 
     if (frame < 0) {
         return AVERROR(EINVAL);
@@ -495,21 +554,24 @@ int32_t hbk_ff_seek(hbk_ff_decoder* decoder, int64_t frame)
     if (!decoder->info.can_seek) {
         return AVERROR(ENOSYS);
     }
-
-    /* Half a second before the target: codecs that overlap blocks or borrow bits need a run-up. */
-    early = frame - decoder->out_rate / 2;
-    if (early > 0) {
-        const AVStream* stream = decoder->format->streams[decoder->stream];
-        result = av_seek_frame(decoder->format, decoder->stream,
-                               decoder->start + av_rescale_q(early, frames, stream->time_base), AVSEEK_FLAG_BACKWARD);
+    result = hbk_rewind(decoder);
+    if (result < 0) {
+        return result;
     }
-    if (result >= 0) {
-        hbk_reset(decoder);
-        decoder->from_start = 0;
-    } else {
-        result = hbk_rewind(decoder);
-        if (result < 0) {
-            return result;
+
+    /* Half a second before the target: codecs that overlap blocks or borrow bits need a run-up. A target in the first
+       second is cheaper and surer to reach from the start. */
+    early = frame - decoder->out_rate / 2;
+    if (early > decoder->out_rate / 2) {
+        const AVStream* stream = decoder->input.format->streams[decoder->input.stream];
+        if (av_seek_frame(decoder->input.format, decoder->input.stream,
+                          decoder->origin + av_rescale_q(early, frames, stream->time_base), AVSEEK_FLAG_BACKWARD) >= 0) {
+            decoder->from_start = 0;
+        } else {
+            result = hbk_rewind(decoder); /* a failed seek may have moved the file */
+            if (result < 0) {
+                return result;
+            }
         }
     }
 
