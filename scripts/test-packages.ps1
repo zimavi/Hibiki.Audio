@@ -34,8 +34,13 @@ $temp = [IO.Path]::GetTempPath()
 # macOS exposes the temporary directory through /var, a symlink to /private/var.
 # Use the physical path throughout so MSBuild item discovery and output paths agree.
 if ($IsMacOS) {
-    $temp = & /usr/bin/realpath $temp
-    if ($LASTEXITCODE -ne 0) { throw "Could not resolve the macOS temporary directory" }
+    Push-Location -LiteralPath $temp
+    try {
+        $temp = & /bin/pwd -P
+        if ($LASTEXITCODE -ne 0 -or !$temp) { throw "Could not resolve the macOS temporary directory" }
+    } finally {
+        Pop-Location
+    }
 }
 $work = Join-Path $temp "hibiki-package-test-$([Guid]::NewGuid())"
 $consumer = Join-Path $work "consumer"
