@@ -6,7 +6,7 @@ FFmpeg struct. One shared library per half.
 | Library | Source | Status |
 |---|---|---|
 | `hibiki_miniaudio` (output) | `shim/hibiki_miniaudio.{h,c}` over the vendored miniaudio in `third_party/miniaudio` | built, tested against the null device and a real device |
-| `hibiki_ffmpeg` (decoding) | `shim/hibiki_ffmpeg.{h,c}` over Hibiki's FFmpeg build (below) | files decode; tested with WAV only, not used by managed code yet |
+| `hibiki_ffmpeg` (decoding) | `shim/hibiki_ffmpeg.{h,c}` over Hibiki's FFmpeg build (below) | used by `Hibiki.Audio.FFmpeg`; tested with WAV only so far |
 
 ## Build and test
 

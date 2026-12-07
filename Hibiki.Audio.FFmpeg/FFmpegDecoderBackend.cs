@@ -1,0 +1,59 @@
+using Hibiki.Audio.Backends;
+using Hibiki.Audio.FFmpeg.Interop;
+
+namespace Hibiki.Audio.FFmpeg;
+
+/// <summary>
+/// Decodes files with Hibiki's own build of FFmpeg: WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE,
+/// WavPack, Musepack, TTA and DSD. Needs the native <c>hibiki_ffmpeg</c> library and the FFmpeg libraries beside it,
+/// found under <c>runtimes/&lt;rid&gt;/native</c>. Streams are not supported yet.
+/// </summary>
+public sealed class FFmpegDecoderBackend : IAudioDecoderBackend
+{
+    private const int NoSuchFile = -2; // AVERROR(ENOENT), the same on every system supported
+
+    private FFmpegDecoderBackend()
+    {
+    }
+
+    /// <summary>Loads the native libraries.</summary>
+    /// <exception cref="AudioBackendException">They are missing or do not match.</exception>
+    public static FFmpegDecoderBackend Create()
+    {
+        try
+        {
+            var abi = NativeMethods.GetAbiVersion();
+            if (abi != NativeMethods.AbiVersion)
+                throw new AudioBackendException(
+                    $"The native library {NativeMethods.Library} has interface version {abi}, but this build of Hibiki.Audio.FFmpeg needs {NativeMethods.AbiVersion}.");
+
+            return new FFmpegDecoderBackend();
+        }
+        catch (Exception exception) when (exception is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            throw new AudioBackendException(
+                $"The native library {NativeMethods.Library} could not be loaded. It belongs in runtimes/{NativeMethods.RuntimeFolder}/native next to the application, with the FFmpeg libraries; scripts/build-ffmpeg.sh builds them.",
+                exception);
+        }
+    }
+
+    /// <exception cref="FileNotFoundException">There is no such file.</exception>
+    /// <exception cref="IOException">The file cannot be read or is not audio FFmpeg understands.</exception>
+    /// <exception cref="NotSupportedException">The source is a stream.</exception>
+    public IAudioDecoder Open(AudioSource source, AudioFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(format.SampleRate, nameof(format));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(format.Channels, nameof(format));
+        if (source.Path is not { } path)
+            throw new NotSupportedException("The FFmpeg backend cannot decode streams yet, only files.");
+
+        var result = NativeMethods.OpenFile(path, format.SampleRate, format.Channels, out var handle);
+        if (result == 0)
+            return new FFmpegDecoder(handle, format.Channels);
+
+        handle.Dispose();
+        var message = $"Could not open '{path}': {NativeMethods.ErrorMessage(result)} (FFmpeg {result}).";
+        throw result == NoSuchFile ? new FileNotFoundException(message, path) : new IOException(message);
+    }
+}

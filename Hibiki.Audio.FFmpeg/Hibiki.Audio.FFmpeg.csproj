@@ -2,6 +2,7 @@
   <!-- Decoding backend over the FFmpeg wrapper. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

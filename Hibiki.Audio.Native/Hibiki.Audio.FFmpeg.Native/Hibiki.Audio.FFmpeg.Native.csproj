@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Will carry the FFmpeg libraries and wrapper under runtimes/<rid>/native. Empty until they are built. -->
+  <!-- Carries the FFmpeg libraries and the wrapper under runtimes/<rid>/native. scripts/build-ffmpeg.sh fills that
+       folder (it is git-ignored); anything that references this project gets the files in its output. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="runtimes\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

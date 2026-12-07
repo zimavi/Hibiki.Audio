@@ -47,10 +47,21 @@ jobs:
 
       - run: bash scripts/build-ffmpeg.sh
 
-  # The miniaudio wrapper, built with the platform's own compiler and then used by the managed backend. Tests use
-  # miniaudio's null device: no sound hardware. (The test that opens the real device skips without HIBIKI_REAL_AUDIO.)
+      # For the jobs below: the libraries of both systems, and the compiled Windows test with its DLLs.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg
+          if-no-files-found: error
+          path: |
+            Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/runtimes
+            Hibiki.Audio.Native/build/ffmpeg-win-x64
+
+  # The miniaudio wrapper, built with the platform's own compiler, and both managed backends on top of the native
+  # libraries. Tests use miniaudio's null device: no sound hardware. (The test that opens the real device skips without
+  # HIBIKI_REAL_AUDIO.)
   native:
     name: native ${{ matrix.os }}
+    needs: ffmpeg
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +81,15 @@ jobs:
 
       # Configures, builds, runs the C tests and copies the library into runtimes/<rid>/native.
       - run: ${{ matrix.script }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg
+          path: Hibiki.Audio.Native
+
+      - if: runner.os == 'Windows'
+        working-directory: Hibiki.Audio.Native/build/ffmpeg-win-x64
+        run: ./ffmpeg_smoke.exe
 
       - run: dotnet build Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release
 
