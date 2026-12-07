@@ -142,7 +142,10 @@ public sealed class AudioEngine : IAsyncDisposable
 
     public event EventHandler<AudioStateChangedEventArgs>? StateChanged;
 
-    /// <summary>The source played to its end; raised just before the state becomes <see cref="AudioEngineState.Ended"/>.</summary>
+    /// <summary>
+    /// The source played to its end. Comes before the <see cref="StateChanged"/> that says so; like every event it is
+    /// delivered on a thread of the engine's own, so <see cref="State"/> may already read otherwise by then.
+    /// </summary>
     public event EventHandler? Ended;
 
     /// <summary>

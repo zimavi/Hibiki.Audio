@@ -86,8 +86,14 @@ try
         await Task.Delay(10);
     }
 
+    // Events arrive on their own thread, after the state they tell of; disposing waits for the last of them.
+    var faulted = engine.State == AudioEngineState.Faulted;
+    await engine.DisposeAsync();
+    while (messages.TryDequeue(out var message))
+        WriteLine(message);
+
     Console.WriteLine();
-    return engine.State == AudioEngineState.Faulted ? 1 : 0;
+    return faulted ? 1 : 0;
 }
 catch (Exception exception) when (exception is IOException or AudioBackendException)
 {
