@@ -12,7 +12,7 @@ using Hibiki.Audio.Processors;
 const string Usage = "Usage: Hibiki.Audio.Player <audio file>";
 const string Keys = """
     space  play / pause          left, right  back / forward 5 s     up, down  volume
-    1      low-pass on / off     2  echo on / off                    3         left side only on / off         4         EQ on / off
+    1      low-pass on / off     2  echo on / off                    3         left side only on / off         4         EQ on / off         5  reverb on / off
     0      all effects off at once   s  stop   d  next output device h  these keys   q  quit
     """;
 
@@ -39,7 +39,8 @@ if (args is not [var path] || path is "-h" or "--help")
             new EqualizerBand(EqualizerFilterType.Peak, 10000, 2.5, 0.74),
         ],
         AutoPreamp = true
-    })
+    }),
+    ("reverb", AudioPipelineStage.Spatial, () => new ReverbProcessor()),
 ];
 var active = new IAudioRegistration?[effects.Length];
 var messages = new ConcurrentQueue<string>(); // events come on another thread; only the loop below writes
@@ -149,7 +150,7 @@ async Task Handle(AudioEngine engine, ConsoleKeyInfo key)
             WriteLine(Keys);
             break;
         default:
-            if (key.KeyChar is >= '1' and <= '4')
+            if (key.KeyChar is >= '1' and <= '5')
             {
                 Toggle(engine, key.KeyChar - '1');
             }
