@@ -45,9 +45,9 @@ public sealed class FormatTests : IDisposable
         return largest;
     }
 
-    // offset: where the source's first frame is in the output. Only WMA (FFmpeg loses its first block) and raw AAC (which
-    // cannot say how much the encoder added in front) are not at 0. seekError: AAC fills some bands with noise that is
-    // not the same twice.
+    // offset: where the source's first frame is in the output. Only WMA (FFmpeg loses its first block), raw AAC (which
+    // cannot say how much the encoder added in front) and Musepack (whose decoder runs 481 late) are not at 0.
+    // seekError: AAC fills some bands with noise that is not the same twice.
     [Theory]
     [InlineData("tone.aiff", "pcm_s16be", 16, 132300, 132300, 0, 0.0001)]
     [InlineData("tone.flac", "flac", 16, 132300, 132300, 0, 0.0001)]
@@ -60,6 +60,7 @@ public sealed class FormatTests : IDisposable
     [InlineData("tone.ogg", "vorbis", null, 132300, 132300, 0, 0.0001)]
     [InlineData("tone.opus", "opus", null, 144000, 144000, 0, 0.0001)]
     [InlineData("tone.wma", "wmav2", null, 132300, 131072, -2048, 0.0001)]
+    [InlineData("tone.mpc", "musepack8", null, 133632, 133632, 481, 0.0001)]
     public void A_format_is_described_decoded_to_its_end_and_sought(
         string file, string codec, int? bits, int length, int decoded, int offset, double seekError)
     {

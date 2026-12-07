@@ -41,6 +41,8 @@ Damaged packets are skipped; 50 in a row, or an I/O error, is a failure.
 A seek opens the file again, starts decoding at least half a second early and drops what precedes the target, because
 FFmpeg's own seek within a file already read gives wrong audio in some formats. WMA loses its first 2048 samples and raw
 AAC (`.aac`) starts with the encoder's 1024 added ones, so their positions are shifted by that much against the source.
+Musepack's length comes from going through the file when it is opened, and seeking in it skips packets without decoding
+them: FFmpeg rounds the length down to packets of 1.7 s and its seek fails.
 DSD is reported at its one-bit rate (2822400 Hz for DSD64) and played converted to PCM.
 
 - Audio only: demuxers and decoders for WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE, WavPack,

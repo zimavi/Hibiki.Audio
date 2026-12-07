@@ -2,12 +2,13 @@
 
     python make-fixtures.py
 
-Needs ffmpeg on PATH with libmp3lame, libvorbis and libopus. The signal is 3 s (a seek past the first second is a real one): on the left a sweep from 200 Hz to
+Needs ffmpeg on PATH with libmp3lame, libvorbis and libopus, and mpcenc (musepack-tools) on PATH or in WSL. The signal is 3 s (a seek past the first second is a real one): on the left a sweep from 200 Hz to
 4 kHz, so that every position sounds different and a seek that misses shows; on the right a 1 kHz tone, so that swapped
 channels show. FormatTests.cs computes the same signal.
 """
 import math
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -57,6 +58,13 @@ def main():
                  "-flags:a", "+bitexact", *options, os.path.join(folder, name)],
                 check=True)
             print(name, os.path.getsize(os.path.join(folder, name)), "bytes")
+
+        # Relative names in the working folder, which WSL sees as its own.
+        mpcenc = ["mpcenc"] if shutil.which("mpcenc") else ["wsl", "mpcenc"]
+        subprocess.run([*mpcenc, "--silent", "--overwrite", "source.wav", "tone.mpc"], cwd=work, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.copyfile(os.path.join(work, "tone.mpc"), os.path.join(folder, "tone.mpc"))
+        print("tone.mpc", os.path.getsize(os.path.join(folder, "tone.mpc")), "bytes")
 
 
 if __name__ == "__main__":

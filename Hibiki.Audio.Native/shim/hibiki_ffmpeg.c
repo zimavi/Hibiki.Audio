@@ -171,6 +171,7 @@ static int hbk_open_input(hbk_input* input, const char* url)
 }
 
 static int hbk_refill(hbk_ff_decoder* d);
+static int hbk_measure_mpc8(hbk_ff_decoder* d);
 
 int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels, hbk_ff_decoder** out)
 {
@@ -214,6 +215,13 @@ int32_t hbk_ff_open_file(const char* path, int32_t sample_rate, int32_t channels
     }
 
     hbk_fill_info(d);
+    if (d->input.format->streams[d->input.stream]->codecpar->codec_id == AV_CODEC_ID_MUSEPACK8 && d->info.can_seek) {
+        result = hbk_measure_mpc8(d);
+        if (result < 0) {
+            hbk_ff_close(d);
+            return result;
+        }
+    }
 
     /* Decode the first block now, for its time stamp; it waits to be read. A file that fails here fails on reading. */
     d->from_start = 1;
@@ -371,6 +379,70 @@ static int hbk_rewind(hbk_ff_decoder* d)
     d->error = 0;
     d->from_start = 1;
     return 0;
+}
+
+/* ---- Musepack SV8 ----
+   FFmpeg counts it in packets of many blocks (73728 samples as mpcenc writes them): the length it gives is rounded down
+   to whole packets, and its own seek fails. Both are done here by going through the packets, which decode on their
+   own. */
+
+static int64_t hbk_mpc8_packet_samples(const hbk_ff_decoder* d)
+{
+    const AVStream* stream = d->input.format->streams[d->input.stream];
+    const AVRational samples = { 1, stream->codecpar->sample_rate };
+    return av_rescale_q(1, stream->time_base, samples);
+}
+
+/* The next packet of the audio stream, in d->packet. */
+static int hbk_next_packet(hbk_ff_decoder* d)
+{
+    int result;
+    while ((result = av_read_frame(d->input.format, d->packet)) >= 0 && d->packet->stream_index != d->input.stream) {
+        av_packet_unref(d->packet);
+    }
+    return result;
+}
+
+/* Sets the length: every packet but the last is full, and the last is decoded to see. Leaves the file at its start. */
+static int hbk_measure_mpc8(hbk_ff_decoder* d)
+{
+    const int rate = d->input.format->streams[d->input.stream]->codecpar->sample_rate;
+    AVPacket* last = av_packet_alloc();
+    int64_t packets = 0;
+    int64_t samples = 0;
+    int result;
+
+    if (last == NULL) {
+        return AVERROR(ENOMEM);
+    }
+    while ((result = hbk_next_packet(d)) >= 0) {
+        av_packet_unref(last);
+        av_packet_move_ref(last, d->packet);
+        packets++;
+    }
+
+    d->info.length = -1; /* better than one known to be wrong */
+    if (result == AVERROR_EOF && packets > 0 && avcodec_send_packet(d->input.codec, last) >= 0) {
+        while (avcodec_receive_frame(d->input.codec, d->frame) >= 0) {
+            samples += d->frame->nb_samples;
+            av_frame_unref(d->frame);
+        }
+        d->info.length = av_rescale((packets - 1) * hbk_mpc8_packet_samples(d) + samples, d->out_rate, rate);
+    }
+    av_packet_free(&last);
+    return hbk_rewind(d);
+}
+
+/* Passes over the packets that end before frame `early`, from the start of the file, without decoding them. */
+static void hbk_skip_mpc8(hbk_ff_decoder* d, int64_t early)
+{
+    const int rate = d->input.format->streams[d->input.stream]->codecpar->sample_rate;
+    int64_t packets = av_rescale(early, rate, d->out_rate) / hbk_mpc8_packet_samples(d);
+
+    while (packets-- > 0 && hbk_next_packet(d) >= 0) {
+        av_packet_unref(d->packet);
+        d->from_start = 0;
+    }
 }
 
 /* Finds what to skip, given the first frame decoded after a seek. Returns 1 if decoding has started again from the
@@ -564,8 +636,11 @@ int32_t hbk_ff_seek(hbk_ff_decoder* decoder, int64_t frame)
     early = frame - decoder->out_rate / 2;
     if (early > decoder->out_rate / 2) {
         const AVStream* stream = decoder->input.format->streams[decoder->input.stream];
-        if (av_seek_frame(decoder->input.format, decoder->input.stream,
-                          decoder->origin + av_rescale_q(early, frames, stream->time_base), AVSEEK_FLAG_BACKWARD) >= 0) {
+        if (stream->codecpar->codec_id == AV_CODEC_ID_MUSEPACK8) {
+            hbk_skip_mpc8(decoder, early);
+        } else if (av_seek_frame(decoder->input.format, decoder->input.stream,
+                                 decoder->origin + av_rescale_q(early, frames, stream->time_base),
+                                 AVSEEK_FLAG_BACKWARD) >= 0) {
             decoder->from_start = 0;
         } else {
             result = hbk_rewind(decoder); /* a failed seek may have moved the file */

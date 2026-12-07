@@ -3,8 +3,7 @@
 A cross-platform audio engine for .NET: FFmpeg decoding, miniaudio output, and a managed DSP pipeline.
 
 **Status: early.** The engine, the DSP pipeline, miniaudio output and FFmpeg file decoding exist, but it has only been
-tested against a virtual device and miniaudio's silent null device. Most file formats are tested; Monkey's Audio is not,
-and seeking in Musepack is broken. Managed streams cannot be played yet. Nothing is published as a package. See the
+tested against a virtual device and miniaudio's silent null device. Most file formats are tested; Monkey's Audio is not. Managed streams cannot be played yet. Nothing is published as a package. See the
 [wiki](https://github.com/zimavi/Hibiki.Audio/wiki).
 
 ```csharp
