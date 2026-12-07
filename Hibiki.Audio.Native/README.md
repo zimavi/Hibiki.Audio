@@ -6,7 +6,7 @@ FFmpeg struct. One shared library per half.
 | Library | Source | Status |
 |---|---|---|
 | `hibiki_miniaudio` (output) | `shim/hibiki_miniaudio.{h,c}` over the vendored miniaudio in `third_party/miniaudio` | built, tested against the null device and a real device |
-| `hibiki_ffmpeg` (decoding) | | not started; FFmpeg itself builds (below) |
+| `hibiki_ffmpeg` (decoding) | `shim/hibiki_ffmpeg.{h,c}` over Hibiki's FFmpeg build (below) | files decode; tested with WAV only, not used by managed code yet |
 
 ## Build and test
 
@@ -30,8 +30,13 @@ bash scripts/build-ffmpeg.sh              # on Linux
 wsl bash scripts/build-ffmpeg.sh          # from Windows, in the repository folder
 ```
 
-Builds FFmpeg 9.0.3 for linux-x64 and, cross-compiled with mingw-w64, win-x64. Needs gcc, make, nasm, pkg-config, curl,
-xz and mingw-w64. The source is downloaded from ffmpeg.org and checked against the SHA-256 in the script.
+Builds FFmpeg 9.0.3 for linux-x64 and, cross-compiled with mingw-w64, win-x64, then the `hibiki_ffmpeg` wrapper with the
+same compilers, and runs `tests/ffmpeg_smoke.c` (the Windows one only under WSL). Needs gcc, make, nasm, pkg-config,
+curl, xz and mingw-w64. The source is downloaded from ffmpeg.org and checked against the SHA-256 in the script.
+
+The wrapper converts to float32 at the rate and channel count asked for, with FFmpeg's default resampler and downmix
+(peaks over full scale are left for the engine's limiter), except that mono goes to both sides of stereo at full level.
+Damaged packets are skipped; 50 in a row, or an I/O error, is a failure.
 
 - Audio only: demuxers and decoders for WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WMA, APE, WavPack,
   Musepack, TTA and DSD (the script lists them). No muxers, no encoders, no network; the only protocol is `file`.

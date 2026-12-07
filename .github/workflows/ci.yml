@@ -35,7 +35,19 @@ jobs:
 
       - run: dotnet test --project Hibiki.Audio.Tests/Hibiki.Audio.Tests.csproj -c Release --no-build
 
-  # The C wrappers, built with the platform's own compiler and then used by the managed backends. Tests use
+  # FFmpeg and the wrapper over it, for linux-x64 and, cross-compiled, win-x64. Built on the oldest Ubuntu supported,
+  # which sets the glibc the Linux libraries need. Runs the wrapper's test on Linux; the Windows one is only compiled.
+  ffmpeg:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: sudo apt-get update && sudo apt-get install -y nasm mingw-w64
+
+      - run: bash scripts/build-ffmpeg.sh
+
+  # The miniaudio wrapper, built with the platform's own compiler and then used by the managed backend. Tests use
   # miniaudio's null device: no sound hardware. (The test that opens the real device skips without HIBIKI_REAL_AUDIO.)
   native:
     name: native ${{ matrix.os }}

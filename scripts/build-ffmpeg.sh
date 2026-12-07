@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds Hibiki's FFmpeg (avutil, swresample, avcodec, avformat): audio demuxers and decoders only, LGPL 2.1 or later,
-# no network. Runs on Linux, WSL included, and builds for linux-x64 and, cross-compiling with mingw-w64, win-x64.
+# no network; then the hibiki_ffmpeg wrapper over it, and runs the wrapper's test. Runs on Linux, WSL included, and
+# builds for linux-x64 and, cross-compiling with mingw-w64, win-x64. The Windows test runs only under WSL.
 #
 #   scripts/build-ffmpeg.sh [linux-x64] [win-x64]      both when none is named
 #
@@ -142,7 +143,38 @@ for rid in "${targets[@]}"; do
             done
             ;;
     esac
-    grep -Fq -- "$HOME" "$target"/*-hibiki* && fail "a library in $target contains $HOME"
+    # The wrapper and its test, with the same compiler.
+    native="$root/Hibiki.Audio.Native"
+    flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -I "$native/shim")
+    ffmpeg=(
+        -isystem "$install/hibiki/include" -L"$install/hibiki/lib"
+        -lavformat-hibiki -lavcodec-hibiki -lswresample-hibiki -lavutil-hibiki
+    )
+    test="$native/build/ffmpeg-$rid"
+    rm -rf "$test"
+    mkdir -p "$test"
+    case $rid in
+        linux-x64)
+            gcc "${flags[@]}" -fPIC -shared -s -fvisibility=hidden "$native/shim/hibiki_ffmpeg.c" \
+                -o "$target/libhibiki_ffmpeg.so" "${ffmpeg[@]}" '-Wl,-rpath,$ORIGIN'
+            gcc "${flags[@]}" "$native/tests/ffmpeg_smoke.c" -o "$test/ffmpeg_smoke" \
+                -L"$target" -lhibiki_ffmpeg -lm "-Wl,-rpath,$target" "-Wl,-rpath-link,$target"
+            (cd "$test" && ./ffmpeg_smoke) || fail "the wrapper's test failed"
+            ;;
+        win-x64)
+            x86_64-w64-mingw32-gcc "${flags[@]}" -shared -s -static-libgcc "$native/shim/hibiki_ffmpeg.c" \
+                -o "$target/hibiki_ffmpeg.dll" "${ffmpeg[@]}"
+            x86_64-w64-mingw32-gcc "${flags[@]}" -static-libgcc "$native/tests/ffmpeg_smoke.c" \
+                -o "$test/ffmpeg_smoke.exe" "$target/hibiki_ffmpeg.dll"
+            cp "$target"/*.dll "$test/"
+            if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+                (cd "$test" && ./ffmpeg_smoke.exe) || fail "the wrapper's test failed"
+            else
+                echo "Not under WSL: the Windows test is built in $test but not run."
+            fi
+            ;;
+    esac
+    grep -Fq -- "$HOME" "$target"/* && fail "a library in $target contains $HOME"
 
-    echo "Copied the FFmpeg libraries to $target"
+    echo "Copied FFmpeg and the wrapper to $target"
 done
