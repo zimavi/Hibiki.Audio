@@ -10,9 +10,9 @@ public class SpeedTests
     private const int Block = 512;
 
     private readonly PcmRingBuffer _ring = new(1, Rate * 4);
-    private readonly SpeedResampler _resampler;
+    private readonly SpeedStage _stage;
 
-    public SpeedTests() => _resampler = new SpeedResampler(_ring, 1, Block);
+    public SpeedTests() => _stage = new SpeedStage(_ring, 1, Block);
 
     private static float[] Tone(double frequency, int frames) =>
         [.. Enumerable.Range(0, frames).Select(i => 0.5f * (float)Math.Sin(2 * Math.PI * frequency * i / Rate))];
@@ -25,7 +25,7 @@ public class SpeedTests
         var block = new float[Block];
         while (true)
         {
-            var (frames, advanced) = _resampler.Read(block, speed, end);
+            var (frames, advanced) = _stage.Read(block, speed, end);
             output.AddRange(block.AsSpan(0, frames));
             total += advanced;
             if (frames < Block)
@@ -120,7 +120,7 @@ public class SpeedTests
         var block = new float[Block];
         foreach (var next in new[] { 1, 1, speed, speed, 1, 1 })
         {
-            Assert.Equal(Block, _resampler.Read(block, next, null).Frames);
+            Assert.Equal(Block, _stage.Read(block, next, null).Frames);
             output.AddRange(block);
         }
 
@@ -134,11 +134,11 @@ public class SpeedTests
     {
         _ring.Write(Tone(1000, Rate));
         var block = new float[Block];
-        _resampler.Read(block, 1.3, null);
+        _stage.Read(block, 1.3, null);
 
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 40; i++)
-            _resampler.Read(block, i % 2 == 0 ? 1.7 : 0.6, null);
+            _stage.Read(block, i % 2 == 0 ? 1.7 : 0.6, null);
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }

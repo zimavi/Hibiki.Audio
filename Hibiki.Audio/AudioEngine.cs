@@ -73,6 +73,7 @@ public sealed class AudioEngine : IAsyncDisposable
     private readonly AudioPipeline _pipeline;
     private readonly OutputSafetyStage _safety;
     private readonly AudioRenderer _renderer;
+    private readonly ITimeStretcher? _stretcher;
     private readonly DecoderWorker _worker;
     private readonly SemaphoreSlim _commands = new(1, 1);
     private readonly Channel<Action> _events = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions { SingleReader = true });
@@ -101,8 +102,10 @@ public sealed class AudioEngine : IAsyncDisposable
         AudioFormat format,
         int ringFrames,
         int prefillFrames,
-        int periodFrames)
+        int periodFrames,
+        ITimeStretcher? stretcher)
     {
+        _stretcher = stretcher;
         _format = format;
         _output = output;
         _deviceId = string.IsNullOrEmpty(deviceId) ? null : deviceId;
@@ -111,7 +114,7 @@ public sealed class AudioEngine : IAsyncDisposable
         _safety = new OutputSafetyStage(format);
 
         _ring = new PcmRingBuffer(format.Channels, ringFrames);
-        _renderer = new AudioRenderer(_ring,_pipeline, _safety, format, periodFrames, prefillFrames);
+        _renderer = new AudioRenderer(_ring,_pipeline, _safety, format, periodFrames, prefillFrames, stretcher);
 
         try
         {
@@ -178,7 +181,8 @@ public sealed class AudioEngine : IAsyncDisposable
     }
 
     /// <summary>
-    /// How fast the source plays, from 0.5 to 2, 1 being as recorded; the pitch moves with it. Stays until changed, also
+    /// How fast the source plays, from 0.5 to 2, 1 being as recorded; the pitch moves with it unless
+    /// <see cref="KeepPitch"/> is on. Stays until changed, also
     /// across sources. <see cref="Position"/> and <see cref="Duration"/> remain in the source's own time. May be set
     /// from any thread.
     /// </summary>
@@ -187,11 +191,57 @@ public sealed class AudioEngine : IAsyncDisposable
         get => _renderer.Speed;
         set
         {
-            if (!(value >= SpeedResampler.MinimumSpeed && value <= SpeedResampler.MaximumSpeed))
+            if (!(value >= SpeedStage.MinimumSpeed && value <= SpeedStage.MaximumSpeed))
                 throw new ArgumentOutOfRangeException(nameof(value), value, "The speed must be between 0.5 and 2.");
 
             _renderer.Speed = value;
         }
+    }
+
+    /// <summary>
+    /// Whether <see cref="KeepPitch"/> and <see cref="PitchShift"/> can be used: the engine was built with a time
+    /// stretcher.
+    /// </summary>
+    public bool SupportsPitch => _stretcher is not null;
+
+    /// <summary>A change of <see cref="Speed"/> leaves the pitch alone. Off by default. May be set from any thread.</summary>
+    /// <exception cref="NotSupportedException">Turned on while <see cref="SupportsPitch"/> is false.</exception>
+    public bool KeepPitch
+    {
+        get => _renderer.KeepPitch;
+        set
+        {
+            if (value)
+                RequireStretcher();
+
+            _renderer.KeepPitch = value;
+        }
+    }
+
+    /// <summary>
+    /// Raises or lowers the pitch without changing the speed, in semitones from -12 to 12. With <see cref="KeepPitch"/>
+    /// off it comes on top of what the speed does to the pitch. May be set from any thread.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Set to other than 0 while <see cref="SupportsPitch"/> is false.</exception>
+    public double PitchShift
+    {
+        get => _renderer.PitchShift;
+        set
+        {
+            if (!(value >= -12 && value <= 12))
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The shift must be between -12 and 12 semitones.");
+
+            if (value != 0)
+                RequireStretcher();
+
+            _renderer.PitchShift = value;
+        }
+    }
+
+    private void RequireStretcher()
+    {
+        if (_stretcher is null)
+            throw new NotSupportedException("The engine was built without a time stretcher.");
     }
 
     /// <summary>The open source as its decoder described it, or null when nothing is open.</summary>
@@ -511,7 +561,11 @@ public sealed class AudioEngine : IAsyncDisposable
         var deviceStopped = device is null || Release(device, ref failures);
         Release(_worker, ref failures);
         if (deviceStopped)
+        {
             Release(_pipeline, ref failures);
+            if (_stretcher is not null)
+                Release(_stretcher, ref failures);
+        }
 
         if (device is not null)
             device.Notified -= OnDeviceNotified;

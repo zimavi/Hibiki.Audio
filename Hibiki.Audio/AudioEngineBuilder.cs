@@ -1,4 +1,5 @@
 using Hibiki.Audio.Backends;
+using Hibiki.Audio.Rendering;
 
 namespace Hibiki.Audio;
 
@@ -12,6 +13,7 @@ public sealed class AudioEngineBuilder
     private IAudioOutputBackend? _output;
     private string? _deviceId;
     private IAudioDecoderBackend? _decoder;
+    private ITimeStretcher? _stretcher;
     private AudioFormat _format = new(48000, 2);
     private TimeSpan _ring = TimeSpan.FromMilliseconds(500);
     private TimeSpan _prefill = TimeSpan.FromMilliseconds(100);
@@ -34,6 +36,17 @@ public sealed class AudioEngineBuilder
     {
         ArgumentNullException.ThrowIfNull(decoder);
         _decoder = decoder;
+        return this;
+    }
+
+    /// <summary>
+    /// Makes <see cref="AudioEngine.KeepPitch"/> and <see cref="AudioEngine.PitchShift"/> available. The engine owns the
+    /// stretcher from here on, as it does the output backend.
+    /// </summary>
+    public AudioEngineBuilder UseTimeStretcher(ITimeStretcher stretcher)
+    {
+        ArgumentNullException.ThrowIfNull(stretcher);
+        _stretcher = stretcher;
         return this;
     }
 
@@ -84,11 +97,13 @@ public sealed class AudioEngineBuilder
         {
             var ringFrames = Math.Max(_periodFrames, (int)(_ring.TotalSeconds * _format.SampleRate));
             var prefillFrames = Math.Min(ringFrames, Math.Max(1, (int)(_prefill.TotalSeconds * _format.SampleRate)));
-            return new AudioEngine(output, _deviceId, _decoder, _format, ringFrames, prefillFrames, _periodFrames);
+            _stretcher?.Configure(_format, _periodFrames, SpeedStage.MaximumSpeed);
+            return new AudioEngine(output, _deviceId, _decoder, _format, ringFrames, prefillFrames, _periodFrames, _stretcher);
         }
         catch
         {
             output.Dispose();
+            _stretcher?.Dispose();
             throw;
         }
     }

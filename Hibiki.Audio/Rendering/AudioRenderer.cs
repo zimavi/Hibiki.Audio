@@ -26,9 +26,11 @@ internal sealed class AudioRenderer : IAudioRenderer
     private readonly int _maximumBlockSize;
     private readonly int _prefillFrames;
     private readonly int _fadeFrames;
-    private readonly SpeedResampler _resampler;
+    private readonly SpeedStage _source;
 
     private double _speed = 1;
+    private double _pitchShift;
+    private volatile bool _keepPitch;
     private long _targetGeneration;
     private GenerationStart? _start;
     private StreamEnd? _end;
@@ -66,7 +68,8 @@ internal sealed class AudioRenderer : IAudioRenderer
         OutputSafetyStage safety,
         AudioFormat format,
         int maximumBlockSize,
-        int prefillFrames)
+        int prefillFrames,
+        ITimeStretcher? stretcher = null)
     {
         ArgumentNullException.ThrowIfNull(ring);
         ArgumentNullException.ThrowIfNull(pipeline);
@@ -82,7 +85,7 @@ internal sealed class AudioRenderer : IAudioRenderer
         _maximumBlockSize = maximumBlockSize;
         _prefillFrames = prefillFrames;
         _fadeFrames = Math.Max(1, format.SampleRate / 200); // 5 ms
-        _resampler = new SpeedResampler(ring, format.Channels, maximumBlockSize);
+        _source = new SpeedStage(ring, format.Channels, maximumBlockSize, stretcher);
         Volatile.Write(ref _endedGeneration, -1);
     }
 
@@ -101,6 +104,20 @@ internal sealed class AudioRenderer : IAudioRenderer
     {
         get => Volatile.Read(ref _speed);
         set => Volatile.Write(ref _speed, value);
+    }
+
+    /// <summary>Any thread. Only has an effect with a time stretcher.</summary>
+    public bool KeepPitch
+    {
+        get => _keepPitch;
+        set => _keepPitch = value;
+    }
+
+    /// <summary>In semitones. Any thread. Only has an effect with a time stretcher.</summary>
+    public double PitchShift
+    {
+        get => Volatile.Read(ref _pitchShift);
+        set => Volatile.Write(ref _pitchShift, value);
     }
 
     /// <summary>
@@ -212,7 +229,7 @@ internal sealed class AudioRenderer : IAudioRenderer
             return false;
 
         _ring.SkipTo(start.RingPosition);
-        _resampler.Reset();
+        _source.Reset();
         _pipeline.Reset();
         _safety.Reset();
         _generation = target;
@@ -265,7 +282,13 @@ internal sealed class AudioRenderer : IAudioRenderer
 
             if (!_buffering)
             {
-                (real, advanced) = _resampler.Read(block, Speed, end?.RingPosition);
+                // The resampler is enough unless the pitch has to differ from what the speed makes of it.
+                var speed = Speed;
+                var keepPitch = KeepPitch;
+                var shift = PitchShift;
+                var stretch = shift != 0 || (keepPitch && speed != 1);
+                var pitch = Math.Pow(2, shift / 12) * (keepPitch ? 1 : speed);
+                (real, advanced) = _source.Read(block, speed, end?.RingPosition, stretch, pitch);
 
                 if (real < frames && end is not null && _ring.ReadPosition == end.RingPosition)
                 {
@@ -342,7 +365,11 @@ internal sealed class AudioRenderer : IAudioRenderer
     private bool Ready(StreamEnd? end)
     {
         var available = _ring.AvailableFrames;
-        return available >= _prefillFrames || (end is not null && _ring.ReadPosition + available >= end.RingPosition);
+        var speed = Speed;
+        var needed = PitchShift != 0 || (KeepPitch && speed != 1)
+            ? Math.Min(_ring.Capacity, Math.Max(_prefillFrames, _source.GetStartFrames(speed) + _maximumBlockSize * 2))
+            : _prefillFrames;
+        return available >= needed || (end is not null && _ring.ReadPosition + available >= end.RingPosition);
     }
 
     private void PublishPosition()
