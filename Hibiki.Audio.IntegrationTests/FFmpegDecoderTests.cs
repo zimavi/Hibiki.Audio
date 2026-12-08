@@ -90,6 +90,36 @@ public sealed class FFmpegDecoderTests : IDisposable
     }
 
     [Fact]
+    public async Task The_engine_goes_on_from_one_file_to_the_next_with_nothing_in_between()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+
+        // A different level in each, so that the join shows, and silence between them would too.
+        var first = Wav("first.wav", 2, 48000, 24000, (_, _) => 8192);
+        var second = Wav("second.wav", 2, 48000, 12000, (_, _) => 16384);
+        await using var engine = new AudioEngineBuilder().UseOutput(MiniaudioOutputBackend.CreateNull()).UseFFmpeg().Build();
+        var errors = new List<Exception>();
+        var ended = new SemaphoreSlim(0);
+        var advanced = 0;
+        var tapped = new List<float>();
+        engine.Error += (_, e) => errors.Add(e.Exception);
+        engine.Ended += (_, _) => ended.Release();
+        engine.Advanced += (_, _) => advanced++;
+        engine.Pipeline.RegisterTap(AudioPipelineStage.Input, (ReadOnlySpan<float> samples, in AudioProcessingContext _) =>
+            tapped.AddRange(samples));
+
+        await engine.OpenAsync(AudioSource.FromFile(first), cancellation);
+        await engine.SetNextAsync(AudioSource.FromFile(second), cancellation);
+        await engine.PlayAsync(cancellation);
+        Assert.True(await ended.WaitAsync(TimeSpan.FromSeconds(10), cancellation), "the end");
+
+        Assert.Equal(Enumerable.Repeat(0.25f, 48000).Concat(Enumerable.Repeat(0.5f, 24000)), tapped);
+        Assert.Equal(1, advanced);
+        Assert.Equal(TimeSpan.FromSeconds(0.25), engine.Duration);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public async Task The_engine_plays_a_file_to_its_end_and_again_from_where_it_is_sought()
     {
         var cancellation = TestContext.Current.CancellationToken;

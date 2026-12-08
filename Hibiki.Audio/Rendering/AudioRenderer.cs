@@ -16,6 +16,11 @@ namespace Hibiki.Audio.Rendering;
 /// thread seeks, publishes where the new audio begins in the ring with <see cref="PublishStart"/> and writes it. Once
 /// the old generation has faded out and the start is known, the renderer discards what is in the ring before the
 /// start and continues from there, fading in. Generation 0 is "nothing loaded".
+/// <para>
+/// Within a generation one track may follow another with nothing in between. The decoder thread writes the next one
+/// straight after the last frame of the first and says where that is with <see cref="PublishBoundary"/>; the audio is
+/// simply played on, and once past that frame the position counts in the new track.
+/// </para>
 /// </remarks>
 internal sealed class AudioRenderer : IAudioRenderer
 {
@@ -34,10 +39,13 @@ internal sealed class AudioRenderer : IAudioRenderer
     private long _targetGeneration;
     private GenerationStart? _start;
     private StreamEnd? _end;
+    private Boundary? _boundary;
+    private int _renders; // odd while Render runs
     private volatile bool _playing;
 
     // Rendering thread only.
     private long _generation;
+    private long _track;
     private double _sourcePosition; // of the next frame to enter the pipeline; whole while the speed is 1
     private bool _buffering;
     private bool _bufferingIsUnderrun;
@@ -51,6 +59,7 @@ internal sealed class AudioRenderer : IAudioRenderer
     private int _positionVersion;
     private long _positionGeneration;
     private long _positionFrame;
+    private long _positionTrack;
     private long _endedGeneration;
     private long _callbacks;
     private long _underrunEvents;
@@ -138,14 +147,25 @@ internal sealed class AudioRenderer : IAudioRenderer
     {
         get
         {
+            var (generation, frame, _) = TrackPosition;
+            return (generation, frame);
+        }
+    }
+
+    /// <summary><see cref="Position"/>, with the track its frame counts in.</summary>
+    public (long Generation, long Frame, long Track) TrackPosition
+    {
+        get
+        {
             while (true)
             {
                 var version = Volatile.Read(ref _positionVersion);
                 var generation = Volatile.Read(ref _positionGeneration);
                 var frame = Volatile.Read(ref _positionFrame);
+                var track = Volatile.Read(ref _positionTrack);
                 Thread.MemoryBarrier();
                 if ((version & 1) == 0 && version == Volatile.Read(ref _positionVersion))
-                    return (generation, frame);
+                    return (generation, frame, track);
             }
         }
     }
@@ -170,8 +190,72 @@ internal sealed class AudioRenderer : IAudioRenderer
     /// <summary>Decoder thread. After seeking, before writing the first frame of the generation.</summary>
     /// <param name="ringPosition">The ring's <see cref="PcmRingBuffer.WritePosition"/>: everything before is old.</param>
     /// <param name="sourceFrame">Where in the source, in engine-rate frames, that first frame is.</param>
-    public void PublishStart(long generation, long ringPosition, long sourceFrame) =>
-        Volatile.Write(ref _start, new GenerationStart(generation, ringPosition, sourceFrame));
+    /// <param name="track">Which track that is.</param>
+    public void PublishStart(long generation, long ringPosition, long sourceFrame, long track = 0) =>
+        Volatile.Write(ref _start, new GenerationStart(generation, ringPosition, sourceFrame, track));
+
+    /// <summary>
+    /// Decoder thread. Before writing the first frame of a track that follows on: the current one ends before its
+    /// frame <paramref name="frame"/>, and <paramref name="track"/> starts there. One at a time: not again before
+    /// <see cref="TrackPosition"/> shows the last one passed.
+    /// </summary>
+    public void PublishBoundary(long generation, long frame, long track) =>
+        Volatile.Write(ref _boundary, new Boundary(generation, frame, track));
+
+    /// <summary>
+    /// Decoder thread. Takes back everything from <paramref name="ringPosition"/> on, where a track that followed on
+    /// begins, with its boundary and end. Fails, changing nothing, when some of it has been read already.
+    /// </summary>
+    public bool TryCut(long ringPosition)
+    {
+        var end = Interlocked.Exchange(ref _end, null);
+        _ring.Hold(ringPosition);
+        WaitForRender();
+
+        var untouched = _ring.ReadPosition <= ringPosition;
+        if (untouched)
+        {
+            _ring.Rewind(ringPosition);
+            Volatile.Write(ref _boundary, null);
+        }
+        else
+        {
+            Volatile.Write(ref _end, end);
+        }
+
+        _ring.Release();
+        return untouched;
+    }
+
+    /// <summary>
+    /// Decoder thread. Takes back the published end, so that more can follow. Fails when the renderer has already got
+    /// there.
+    /// </summary>
+    public bool TryRetractEnd()
+    {
+        var end = Interlocked.Exchange(ref _end, null);
+        if (end is null)
+            return true;
+
+        WaitForRender();
+        if (_ring.ReadPosition < end.RingPosition)
+            return true;
+
+        Volatile.Write(ref _end, end);
+        return false;
+    }
+
+    // After a change that a Render begun earlier may not have seen: returns once there is no such Render.
+    private void WaitForRender()
+    {
+        var renders = Volatile.Read(ref _renders);
+        if ((renders & 1) == 0)
+            return;
+
+        var spin = new SpinWait();
+        while (Volatile.Read(ref _renders) == renders)
+            spin.SpinOnce();
+    }
 
     /// <summary>Decoder thread. After the last frame of the generation has been written.</summary>
     public void PublishEnd(long generation, long ringPosition) =>
@@ -180,6 +264,7 @@ internal sealed class AudioRenderer : IAudioRenderer
     /// <summary>Rendering thread. Fills <paramref name="output"/> completely; a part of a frame is left silent.</summary>
     public void Render(Span<float> output)
     {
+        Interlocked.Increment(ref _renders); // a full barrier: what follows sees what was changed before
         try
         {
             RenderCore(output);
@@ -188,6 +273,10 @@ internal sealed class AudioRenderer : IAudioRenderer
         {
             output.Clear();
             Volatile.Write(ref _failure, exception);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _renders);
         }
     }
 
@@ -233,6 +322,7 @@ internal sealed class AudioRenderer : IAudioRenderer
         _pipeline.Reset();
         _safety.Reset();
         _generation = target;
+        _track = start.Track;
         _sourcePosition = start.SourceFrame;
         _buffering = true;
         _bufferingIsUnderrun = false;
@@ -317,6 +407,7 @@ internal sealed class AudioRenderer : IAudioRenderer
             _pipeline.Process(block[..(real * channels)], in context, atOnce: fresh);
             _sourcePosition += advanced;
             _discontinuity = false;
+            Cross();
         }
 
         // The block that follows the gap is the one that does not continue this one.
@@ -335,6 +426,18 @@ internal sealed class AudioRenderer : IAudioRenderer
             _ended = true;
             _fadePosition = 0; // nothing is left to fade, and a later generation must not wait for it
             Volatile.Write(ref _endedGeneration, _generation);
+        }
+    }
+
+    /// <summary>Counts the position in the next track once audio from it has been taken.</summary>
+    private void Cross()
+    {
+        // Strictly past: with nothing of the next track taken, it can still be cut off.
+        if (Volatile.Read(ref _boundary) is { } boundary && boundary.Generation == _generation
+            && boundary.Track != _track && _sourcePosition > boundary.Frame)
+        {
+            _sourcePosition -= boundary.Frame;
+            _track = boundary.Track;
         }
     }
 
@@ -377,10 +480,13 @@ internal sealed class AudioRenderer : IAudioRenderer
         Interlocked.Increment(ref _positionVersion); // odd: being written
         Volatile.Write(ref _positionGeneration, _generation);
         Volatile.Write(ref _positionFrame, (long)_sourcePosition);
+        Volatile.Write(ref _positionTrack, _track);
         Volatile.Write(ref _positionVersion, _positionVersion + 1);
     }
 
-    private sealed record GenerationStart(long Generation, long RingPosition, long SourceFrame);
+    private sealed record GenerationStart(long Generation, long RingPosition, long SourceFrame, long Track);
+
+    private sealed record Boundary(long Generation, long Frame, long Track);
 
     private sealed record StreamEnd(long Generation, long RingPosition);
 }

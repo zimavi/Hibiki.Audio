@@ -4,13 +4,17 @@ namespace Hibiki.Audio.Buffering;
 /// Preallocated queue of interleaved frames between one writing thread and one reading thread, without locks or
 /// allocations. Neither side waits: a call moves what fits and says how many frames that was.
 /// </summary>
-/// <remarks>Positions count frames since the buffer was made and never go back.</remarks>
+/// <remarks>
+/// Positions count frames since the buffer was made. The reading position never goes back; the writing position only
+/// does when the writer takes back frames with <see cref="Rewind"/>.
+/// </remarks>
 internal sealed class PcmRingBuffer
 {
     private readonly float[] _samples;
     private readonly int _channels;
     private long _written;
     private long _read;
+    private long _hold = long.MaxValue;
 
     public PcmRingBuffer(int channels, int capacity)
     {
@@ -34,8 +38,35 @@ internal sealed class PcmRingBuffer
     /// <summary>Writing side: how many frames fit now. The reader can only make this grow.</summary>
     public int FreeFrames => Capacity - (int)(_written - Volatile.Read(ref _read));
 
-    /// <summary>Reading side: how many frames wait now. The writer can only make this grow.</summary>
-    public int AvailableFrames => (int)(Volatile.Read(ref _written) - _read);
+    /// <summary>Reading side: how many frames wait now. Only <see cref="Hold"/> makes this shrink.</summary>
+    public int AvailableFrames
+    {
+        get
+        {
+            // The hold first: a reader that finds it lifted also finds the position the writer went back to.
+            var hold = Volatile.Read(ref _hold);
+            return (int)Math.Max(0, Math.Min(hold, Volatile.Read(ref _written)) - _read);
+        }
+    }
+
+    /// <summary>
+    /// Writing side. Keeps the reader from going past <paramref name="position"/> until <see cref="Release"/>. A read
+    /// already running may not have seen it: wait that out before looking at <see cref="ReadPosition"/>.
+    /// </summary>
+    public void Hold(long position) => Interlocked.Exchange(ref _hold, position);
+
+    public void Release() => Interlocked.Exchange(ref _hold, long.MaxValue);
+
+    /// <summary>
+    /// Writing side, while held: forgets the frames from <paramref name="position"/> on, none of which may have been
+    /// read, so that others can be written in their place.
+    /// </summary>
+    public void Rewind(long position)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(position, ReadPosition);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(position, _written);
+        Volatile.Write(ref _written, position);
+    }
 
     /// <summary>Writing side. Takes as many whole frames as fit.</summary>
     /// <returns>Frames taken.</returns>

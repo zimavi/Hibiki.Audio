@@ -7,18 +7,30 @@ namespace Hibiki.Audio.Decoding;
 /// <summary>What the worker learned when it opened a source.</summary>
 internal readonly record struct OpenedSource(AudioSourceInfo Info, long? Length, bool CanSeek);
 
+/// <summary>A source being played or waiting to be, with the number its owner knows it by.</summary>
+internal sealed record DecoderTrack(long Id, IAudioDecoder Decoder, OpenedSource Opened)
+{
+    public static DecoderTrack Create(long id, IAudioDecoder decoder) =>
+        new(id, decoder, new OpenedSource(decoder.Info, decoder.Length, decoder.CanSeek));
+}
+
 /// <summary>
 /// The decoder thread: opens sources, decodes them into the ring (the ring's only writer) and tells the renderer where
-/// each generation starts and ends. Control asks for work with <see cref="OpenAsync"/>, <see cref="SeekAsync"/> and
-/// <see cref="CloseAsync"/>; the returned task completes once the worker has done it and, for open and seek, published
-/// where the generation starts. A newer request replaces one that has not been picked up yet (the older task is
-/// cancelled).
+/// each generation starts and ends. Control asks for work with the methods here; the returned task completes once the
+/// worker has done it and, for open and seek, published where the generation starts. A newer request replaces one that
+/// has not been picked up yet (the older task is cancelled).
 /// </summary>
 /// <remarks>
+/// <para>
 /// Control calls <see cref="AudioRenderer.BeginGeneration"/> before asking, so the old audio fades out while the new
 /// source opens. Decoding stops when the ring is full and goes on as the renderer empties it, so a stopped output
 /// device (nothing consumes) leaves the worker waiting: the engine must run the device while a generation is being
 /// taken up. A read that blocks on I/O keeps the worker from seeing new requests; so does disposing.
+/// </para>
+/// <para>
+/// With a next track given to <see cref="SetNextAsync"/>, its audio is written straight after the current one's. The
+/// track that was current is kept open until the renderer has got past it, so that it can still be sought in.
+/// </para>
 /// </remarks>
 internal sealed class DecoderWorker : IDisposable
 {
@@ -30,10 +42,19 @@ internal sealed class DecoderWorker : IDisposable
         Open,
         Seek,
         Close,
+        SetNext,
+        StartNext,
     }
 
-    private sealed record Request(Kind Kind, long Generation, AudioSource? Source, long Frame)
+    private sealed record Request(Kind Kind, long Generation, long Frame)
     {
+        public AudioSource? Source { get; init; }
+
+        /// <summary>The track to open or seek in.</summary>
+        public long Track { get; init; }
+
+        public DecoderTrack? Next { get; init; }
+
         public CancellationToken CancellationToken { get; init; }
 
         public TaskCompletionSource<OpenedSource> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -44,6 +65,7 @@ internal sealed class DecoderWorker : IDisposable
     private readonly AudioFormat _format;
     private readonly IAudioDecoderBackend? _backend;
     private readonly Action<long, Exception> _failed;
+    private readonly Action<long, Exception>? _nextFailed;
     private readonly float[] _buffer;
     private readonly ManualResetEventSlim _wake = new(false);
     private readonly Thread _thread;
@@ -52,23 +74,34 @@ internal sealed class DecoderWorker : IDisposable
     private bool _disposed;
 
     // The worker thread's, except where read through a Volatile.
-    private IAudioDecoder? _decoder;
-    private OpenedSource _opened;
+    private DecoderTrack? _current; // the one being decoded
+    private DecoderTrack? _next; // to follow it
+    private DecoderTrack? _previous; // decoded to its end, but still being heard: _current follows on from it
+    private long _boundary; // the ring position where _current begins, while there is a _previous
+    private bool _dropCurrent; // _current follows on too late to be taken back, but is no longer wanted again
+    private bool _finished; // _current has given its last frame
     private long _generation;
     private bool _reading;
     private long _decodedFrame;
+    private long _decodedTrack;
     private bool _reachedEnd;
+    private bool _hasNext;
 
     /// <param name="failed">
     /// Called on the worker thread with the generation and what its decoder threw while reading. The worker then stops
     /// decoding that generation; a seek may start it again. Must not block.
+    /// </param>
+    /// <param name="nextFailed">
+    /// Called likewise with a next track that gave nothing when its turn came. It is dropped, and the current one ends
+    /// as if there had been none.
     /// </param>
     public DecoderWorker(
         PcmRingBuffer ring,
         AudioRenderer renderer,
         AudioFormat format,
         IAudioDecoderBackend? backend,
-        Action<long, Exception> failed)
+        Action<long, Exception> failed,
+        Action<long, Exception>? nextFailed = null)
     {
         ArgumentNullException.ThrowIfNull(ring);
         ArgumentNullException.ThrowIfNull(renderer);
@@ -79,16 +112,22 @@ internal sealed class DecoderWorker : IDisposable
         _format = format;
         _backend = backend;
         _failed = failed;
+        _nextFailed = nextFailed;
         _buffer = new float[ChunkFrames * format.Channels];
         _thread = new Thread(Run) { IsBackground = true, Name = "Hibiki decoder" };
         _thread.Start();
     }
 
-    /// <summary>The source frame of the next frame to decode.</summary>
+    /// <summary>The source frame of the next frame to decode, in <see cref="DecodedTrack"/>.</summary>
     public long DecodedFrame => Volatile.Read(ref _decodedFrame);
+
+    public long DecodedTrack => Volatile.Read(ref _decodedTrack);
 
     /// <summary>The decoder gave the last frame of the current generation and the end is published.</summary>
     public bool ReachedEnd => Volatile.Read(ref _reachedEnd);
+
+    /// <summary>A next track is waiting to be decoded.</summary>
+    public bool HasNext => Volatile.Read(ref _hasNext);
 
     /// <summary>Closes the current source (if any), opens this one and starts decoding it at <paramref name="startFrame"/>.</summary>
     /// <remarks>
@@ -97,24 +136,46 @@ internal sealed class DecoderWorker : IDisposable
     /// the next request. Cancelling gives up on an open that has not finished: nothing is left open.
     /// </remarks>
     public Task<OpenedSource> OpenAsync(
-        long generation, AudioSource source, long startFrame = 0, CancellationToken cancellationToken = default)
+        long generation, AudioSource source, long startFrame = 0, CancellationToken cancellationToken = default,
+        long track = 0)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegative(startFrame);
-        return Submit(new Request(Kind.Open, generation, source, startFrame) { CancellationToken = cancellationToken });
+        return Submit(new Request(Kind.Open, generation, startFrame)
+        {
+            Source = source,
+            Track = track,
+            CancellationToken = cancellationToken,
+        });
     }
 
-    /// <summary>Moves the open source to <paramref name="frame"/> and starts the new generation there.</summary>
-    public Task<OpenedSource> SeekAsync(long generation, long frame)
+    /// <summary>Moves a track to <paramref name="frame"/> and starts the new generation there.</summary>
+    /// <param name="track">
+    /// The track being heard: the one being decoded, or the one before it if decoding has run ahead into the next.
+    /// </param>
+    public Task<OpenedSource> SeekAsync(long generation, long frame, long track = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(frame);
-        return Submit(new Request(Kind.Seek, generation, null, frame));
+        return Submit(new Request(Kind.Seek, generation, frame) { Track = track });
     }
 
-    /// <summary>Disposes the source and stops decoding.</summary>
-    public Task CloseAsync() => Submit(new Request(Kind.Close, 0, null, 0));
+    /// <summary>Closes the source. Nothing more is written to the ring.</summary>
+    public Task CloseAsync() => Submit(new Request(Kind.Close, 0, 0));
 
-    /// <summary>Stops the thread, disposing the source. Waits for a read in progress.</summary>
+    /// <summary>
+    /// What is to follow the current track, in place of what was to before; null for nothing. The worker owns it from
+    /// here. Audio of the old one that the renderer has already begun to take cannot be taken back: that one is played,
+    /// and this one follows it.
+    /// </summary>
+    public Task SetNextAsync(DecoderTrack? next) => Submit(new Request(Kind.SetNext, 0, 0) { Next = next });
+
+    /// <summary>
+    /// For when the audio ended before the next track could follow on: makes it the current one and starts a new
+    /// generation with it.
+    /// </summary>
+    public Task<OpenedSource> StartNextAsync(long generation) => Submit(new Request(Kind.StartNext, generation, 0));
+
+    /// <summary>Stops the thread, disposing the decoder on it. Waits for a read in progress.</summary>
     public void Dispose()
     {
         Request? dropped;
@@ -129,7 +190,12 @@ internal sealed class DecoderWorker : IDisposable
             _wake.Set();
         }
 
-        dropped?.Done.TrySetException(new ObjectDisposedException(nameof(DecoderWorker)));
+        if (dropped is not null)
+        {
+            Discard(dropped.Next);
+            dropped.Done.TrySetException(new ObjectDisposedException(nameof(DecoderWorker)));
+        }
+
         _thread.Join();
         _wake.Dispose();
     }
@@ -145,7 +211,12 @@ internal sealed class DecoderWorker : IDisposable
             _wake.Set();
         }
 
-        replaced?.Done.TrySetCanceled();
+        if (replaced is not null)
+        {
+            Discard(replaced.Next);
+            replaced.Done.TrySetCanceled();
+        }
+
         return request.Done.Task;
     }
 
@@ -165,67 +236,191 @@ internal sealed class DecoderWorker : IDisposable
                     _wake.Reset();
             }
 
+            Settle();
             if (request is not null)
                 Handle(request);
             else if (!_reading || !Decode())
-                _wake.Wait(_reading ? BackpressureWaitMilliseconds : Timeout.Infinite);
+                _wake.Wait(_reading || _previous is not null ? BackpressureWaitMilliseconds : Timeout.Infinite);
         }
 
         _reading = false;
-        DisposeDecoder();
+        DisposeAll();
+    }
+
+    /// <summary>Lets go of the previous track once the renderer has got past it.</summary>
+    private void Settle()
+    {
+        if (_previous is null)
+            return;
+
+        var (generation, _, track) = _renderer.TrackPosition;
+        if (generation == _generation && track == _current!.Id)
+            DropPrevious();
     }
 
     private void Handle(Request request)
     {
         try
         {
-            if (request.Kind == Kind.Close)
+            switch (request.Kind)
             {
-                _reading = false;
-                DisposeDecoder();
-                request.Done.SetResult(default);
-                return;
-            }
+                case Kind.Close:
+                    _reading = false;
+                    DisposeAll();
+                    request.Done.SetResult(default);
+                    return;
 
-            if (request.Kind == Kind.Open)
-            {
-                _reading = false;
-                DisposeDecoder();
-                _decoder = request.Source!.Open(_backend, _format, request.CancellationToken);
-                request.CancellationToken.ThrowIfCancellationRequested(); // the decoder may not have looked
-                _opened = new OpenedSource(_decoder.Info, _decoder.Length, _decoder.CanSeek);
-            }
-            else if (_decoder is null)
-            {
-                throw new InvalidOperationException("No source is open.");
+                case Kind.SetNext:
+                    SetNext(request.Next);
+                    request.Done.SetResult(default);
+                    return;
+
+                case Kind.Open:
+                    _reading = false;
+                    DisposeAll();
+                    var decoder = request.Source!.Open(_backend, _format, request.CancellationToken);
+                    try
+                    {
+                        request.CancellationToken.ThrowIfCancellationRequested(); // the decoder may not have looked
+                        _current = DecoderTrack.Create(request.Track, decoder);
+                    }
+                    catch
+                    {
+                        decoder.Dispose();
+                        throw;
+                    }
+
+                    break;
+
+                case Kind.StartNext:
+                    var next = _next ?? throw new InvalidOperationException("There is no next source.");
+                    Next = null;
+                    _reading = false;
+                    DisposeAll();
+                    _current = next;
+                    break;
+
+                default:
+                    if (_current is null)
+                        throw new InvalidOperationException("No source is open.");
+
+                    if (_previous is not null)
+                    {
+                        if (_previous.Id == request.Track)
+                            GoBack();
+                        else
+                            DropPrevious();
+                    }
+
+                    break;
             }
 
             _reading = false;
             if (request.Kind == Kind.Seek || request.Frame != 0)
             {
-                if (!_opened.CanSeek)
+                if (!_current.Opened.CanSeek)
                     throw new NotSupportedException("The source cannot seek.");
 
-                _decoder.Seek(request.Frame);
+                _current.Decoder.Seek(request.Frame);
             }
 
             _generation = request.Generation;
+            _finished = false;
+            Volatile.Write(ref _decodedTrack, _current.Id);
             Volatile.Write(ref _decodedFrame, request.Frame);
             Volatile.Write(ref _reachedEnd, false);
-            _renderer.PublishStart(request.Generation, _ring.WritePosition, request.Frame);
+            _renderer.PublishStart(request.Generation, _ring.WritePosition, request.Frame, _current.Id);
             _reading = true;
-            request.Done.SetResult(_opened);
+            request.Done.SetResult(_current.Opened);
         }
         catch (Exception exception)
         {
             _reading = false;
             if (request.CancellationToken.IsCancellationRequested)
             {
-                DisposeDecoder();
+                DisposeAll();
                 exception = new OperationCanceledException(request.CancellationToken);
             }
 
             request.Done.SetException(exception);
+        }
+    }
+
+    private void SetNext(DecoderTrack? next)
+    {
+        Discard(_next);
+        Next = next;
+
+        if (_current is null)
+        {
+            Discard(_next);
+            Next = null;
+        }
+        else if (_previous is not null)
+        {
+            // The old next is in the ring already, behind what is still being heard.
+            if (_renderer.TryCut(_boundary))
+            {
+                Discard(_current);
+                _current = _previous;
+                _previous = null;
+                _finished = true;
+                Volatile.Write(ref _decodedTrack, _current.Id);
+                Resume();
+            }
+            else
+            {
+                _dropCurrent = true;
+            }
+        }
+        else if (_finished && _next is not null && _renderer.TryRetractEnd())
+        {
+            Resume();
+        }
+    }
+
+    private DecoderTrack? Next
+    {
+        get => _next;
+        set
+        {
+            _next = value;
+            Volatile.Write(ref _hasNext, value is not null);
+        }
+    }
+
+    // Has Decode look again at what follows the finished track.
+    private void Resume()
+    {
+        Volatile.Write(ref _reachedEnd, false);
+        _reading = true;
+    }
+
+    /// <summary>For a seek in the previous track: the one that followed it waits its turn again, from its start.</summary>
+    private void GoBack()
+    {
+        var following = _current!;
+        _current = _previous;
+        _previous = null;
+
+        if (_dropCurrent || _next is not null)
+        {
+            Discard(following);
+            return;
+        }
+
+        try
+        {
+            // One that cannot seek goes on from where it is, short of what was in the ring.
+            if (following.Opened.CanSeek)
+                following.Decoder.Seek(0);
+
+            Next = following;
+        }
+        catch (Exception exception)
+        {
+            Discard(following);
+            _nextFailed?.Invoke(following.Id, exception);
         }
     }
 
@@ -237,26 +432,31 @@ internal sealed class DecoderWorker : IDisposable
         if (free < Math.Min(ChunkFrames, _ring.Capacity))
             return false;
 
-        var channels = _format.Channels;
         var wanted = Math.Min(ChunkFrames, free);
 
         try
         {
-            var read = _decoder!.Read(_buffer.AsSpan(0, wanted * channels));
-            if (read < 0 || read > wanted)
-                throw new InvalidOperationException($"The decoder returned {read} frames for a request of {wanted}.");
-
-            if (read == 0)
+            if (!_finished)
             {
-                _reading = false;
-                _renderer.PublishEnd(_generation, _ring.WritePosition);
-                Volatile.Write(ref _reachedEnd, true);
+                var read = Read(_current!, wanted);
+                if (read > 0)
+                {
+                    Write(read);
+                    return true;
+                }
+
+                _finished = true;
+            }
+
+            // Only one track at a time can be on its way: a next one that has to wait ends the audio instead, and
+            // is started afresh.
+            if (_next is not null && _previous is null)
+            {
+                FollowOn(wanted);
                 return true;
             }
 
-            // Only this thread writes and there was room for a whole chunk, so everything fits.
-            _ring.Write(_buffer.AsSpan(0, read * channels));
-            Volatile.Write(ref _decodedFrame, _decodedFrame + read);
+            End();
         }
         catch (Exception exception)
         {
@@ -267,13 +467,80 @@ internal sealed class DecoderWorker : IDisposable
         return true;
     }
 
-    private void DisposeDecoder()
+    private void FollowOn(int wanted)
     {
-        var decoder = _decoder;
-        _decoder = null;
+        var next = _next!;
+        Next = null;
+
+        int read;
         try
         {
-            decoder?.Dispose();
+            read = Read(next, wanted);
+            if (read == 0)
+                throw new IOException("The next source holds no audio.");
+        }
+        catch (Exception exception)
+        {
+            Discard(next);
+            _nextFailed?.Invoke(next.Id, exception);
+            End();
+            return;
+        }
+
+        // _decodedFrame is the finished track's length, as far as the audio goes.
+        _boundary = _ring.WritePosition;
+        _renderer.PublishBoundary(_generation, _decodedFrame, next.Id);
+        _previous = _current;
+        _current = next;
+        _dropCurrent = false;
+        _finished = false;
+        Volatile.Write(ref _decodedTrack, next.Id);
+        Volatile.Write(ref _decodedFrame, 0);
+        Write(read);
+    }
+
+    private void End()
+    {
+        _reading = false;
+        _renderer.PublishEnd(_generation, _ring.WritePosition);
+        Volatile.Write(ref _reachedEnd, true);
+    }
+
+    private int Read(DecoderTrack track, int wanted)
+    {
+        var read = track.Decoder.Read(_buffer.AsSpan(0, wanted * _format.Channels));
+        return read >= 0 && read <= wanted
+            ? read
+            : throw new InvalidOperationException($"The decoder returned {read} frames for a request of {wanted}.");
+    }
+
+    // Only this thread writes and there was room for a whole chunk, so everything fits.
+    private void Write(int frames)
+    {
+        _ring.Write(_buffer.AsSpan(0, frames * _format.Channels));
+        Volatile.Write(ref _decodedFrame, _decodedFrame + frames);
+    }
+
+    private void DropPrevious()
+    {
+        Discard(_previous);
+        _previous = null;
+    }
+
+    private void DisposeAll()
+    {
+        DropPrevious();
+        Discard(_current);
+        Discard(_next);
+        _current = null;
+        Next = null;
+    }
+
+    private static void Discard(DecoderTrack? track)
+    {
+        try
+        {
+            track?.Decoder.Dispose();
         }
         catch (Exception)
         {

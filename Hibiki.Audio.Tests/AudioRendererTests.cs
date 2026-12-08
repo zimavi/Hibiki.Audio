@@ -67,6 +67,36 @@ public class AudioRendererTests
 
     private static float[] Silence(int frames) => new float[frames];
 
+    [Theory]
+    [InlineData(1000, true)] // up to where the next track begins
+    [InlineData(1001, false)] // a frame of it has been taken
+    public void A_track_that_follows_on_can_be_cut_off_until_it_is_taken(int pulled, bool cut)
+    {
+        Start(1000);
+        _renderer.PublishBoundary(1, 1000, 7);
+        Write(500, 0);
+        _renderer.PublishEnd(1, 1500);
+        Pull(pulled);
+
+        Assert.Equal(cut, _renderer.TryCut(1000));
+
+        Assert.Equal(cut ? 1000 : 1500, _ring.WritePosition);
+        Assert.Equal(cut ? 0 : 7, _renderer.TrackPosition.Track);
+        Assert.Equal(cut ? 1000 : 1, _renderer.Position.Frame);
+    }
+
+    [Theory]
+    [InlineData(600, true)]
+    [InlineData(1000, false)] // already there
+    public void An_end_can_be_taken_back_until_it_is_reached(int pulled, bool retracted)
+    {
+        Start(1000);
+        _renderer.PublishEnd(1, 1000);
+        Pull(pulled);
+
+        Assert.Equal(retracted, _renderer.TryRetractEnd());
+    }
+
     [Fact]
     public void Nothing_loaded_plays_silence_and_leaves_the_ring_alone()
     {

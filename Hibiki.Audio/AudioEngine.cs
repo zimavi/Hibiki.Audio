@@ -33,17 +33,24 @@ public sealed class AudioStateChangedEventArgs(AudioEngineState previous, AudioE
     public AudioEngineState Current { get; } = current;
 }
 
+public sealed class AudioAdvancedEventArgs(AudioSource source) : EventArgs
+{
+    /// <summary>The source now playing: the instance given to <see cref="AudioEngine.SetNextAsync"/>.</summary>
+    public AudioSource Source { get; } = source;
+}
+
 public sealed class AudioErrorEventArgs(Exception exception) : EventArgs
 {
     public Exception Exception { get; } = exception;
 }
 
 /// <summary>
-/// Plays one source at a time: decodes it on a thread of its own into a ring, runs it through the DSP pipeline and a
+/// Plays one source at a time, and can go on to a next one without a gap: decodes it on a thread of its own into a ring, runs it through the DSP pipeline and a
 /// safety stage in the output device's callback. Build one with <see cref="AudioEngineBuilder"/>.
 /// </summary>
 /// <remarks>
-/// Commands run one at a time, in the order they are called. An invalid command (playing with nothing open, anything
+/// Commands run one at a time, in the order they are called, except that <see cref="SetNextAsync"/> lets others run
+/// while it opens its source. An invalid command (playing with nothing open, anything
 /// but open or close when faulted) throws <see cref="InvalidOperationException"/>; asking for what already is, such as
 /// playing while playing, does nothing. Events are raised one after another on a thread of the engine's own, so a
 /// handler may call the engine; a handler that throws is ignored. The output device runs only while something is, or
@@ -51,7 +58,7 @@ public sealed class AudioErrorEventArgs(Exception exception) : EventArgs
 /// </remarks>
 public sealed class AudioEngine : IAsyncDisposable
 {
-    private sealed record Loaded(AudioSourceInfo Info, long? Length, bool CanSeek);
+    private sealed record Loaded(AudioSourceInfo Info, long? Length, bool CanSeek, long Track, AudioSource Source);
 
     private sealed record WorkerFailure(long Generation, Exception Exception);
 
@@ -75,6 +82,8 @@ public sealed class AudioEngine : IAsyncDisposable
     private readonly AudioRenderer _renderer;
     private readonly ITimeStretcher? _stretcher;
     private readonly DecoderWorker _worker;
+    private readonly IAudioDecoderBackend? _decoderBackend;
+    private readonly Dictionary<long, Loaded> _following = []; // given to the worker as next, and not yet reached
     private readonly SemaphoreSlim _commands = new(1, 1);
     private readonly Channel<Action> _events = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _stopMonitor = new();
@@ -85,6 +94,9 @@ public sealed class AudioEngine : IAsyncDisposable
     private volatile Loaded? _loaded;
     private long _generation;
     private long _startFrame;
+    private long _tracks; // the last track number given out
+    private long _queued; // the track that is to follow, or 0
+    private long _nextRequest; // changes when a SetNextAsync still opening is no longer wanted
     private bool _deviceRunning;
     private volatile IAudioOutputDevice? _device; // null after a device could not be replaced
     private AudioOutputStats _replacedStats;
@@ -106,6 +118,7 @@ public sealed class AudioEngine : IAsyncDisposable
         ITimeStretcher? stretcher)
     {
         _stretcher = stretcher;
+        _decoderBackend = decoder;
         _format = format;
         _output = output;
         _deviceId = string.IsNullOrEmpty(deviceId) ? null : deviceId;
@@ -129,7 +142,8 @@ public sealed class AudioEngine : IAsyncDisposable
         try
         {
             _worker = new DecoderWorker(_ring,_renderer, format, decoder, (generation, exception) =>
-                Volatile.Write(ref _workerFailure, new WorkerFailure(generation, exception)));
+                Volatile.Write(ref _workerFailure, new WorkerFailure(generation, exception)),
+                (_, exception) => Enqueue(() => Error?.Invoke(this, new AudioErrorEventArgs(exception))));
         }
         catch
         {
@@ -146,7 +160,13 @@ public sealed class AudioEngine : IAsyncDisposable
     public event EventHandler<AudioStateChangedEventArgs>? StateChanged;
 
     /// <summary>
-    /// The source played to its end. Comes before the <see cref="StateChanged"/> that says so; like every event it is
+    /// Playback has gone on from one source to the one given to <see cref="SetNextAsync"/>: <see cref="SourceInfo"/>,
+    /// <see cref="Duration"/> and <see cref="Position"/> are now that one's. There is no <see cref="Ended"/> in between.
+    /// </summary>
+    public event EventHandler<AudioAdvancedEventArgs>? Advanced;
+
+    /// <summary>
+    /// The source played to its end, with nothing to follow it. Comes before the <see cref="StateChanged"/> that says so; like every event it is
     /// delivered on a thread of the engine's own, so <see cref="State"/> may already read otherwise by then.
     /// </summary>
     public event EventHandler? Ended;
@@ -266,12 +286,16 @@ public sealed class AudioEngine : IAsyncDisposable
                 return TimeSpan.Zero;
 
             var start = Volatile.Read(ref _startFrame);
-            var (generation, rendered) = _renderer.Position;
+            var (generation, rendered, track) = _renderer.TrackPosition;
             if (_state == AudioEngineState.Ended)
                 return ToTime(loaded.Length ?? rendered);
 
             if (_state == AudioEngineState.Stopped || generation != Volatile.Read(ref _generation))
                 return ToTime(start);
+
+            // Already in the next one, which the monitor has yet to take up.
+            if (track != loaded.Track)
+                return ToTime(loaded.Length ?? start);
 
             // What is still on its way out is counted in output frames, each worth Speed frames of the source.
             var held = (long)((_safety.LatencyFrames + (_device?.LatencyFrames ?? 0)) * Speed);
@@ -283,7 +307,18 @@ public sealed class AudioEngine : IAsyncDisposable
     public TimeSpan RenderedPosition => ToTime(_renderer.Position.Frame);
 
     /// <summary>How far the source has been decoded, ahead of what is rendered; zero with nothing open.</summary>
-    public TimeSpan DecodedPosition => _loaded is null ? TimeSpan.Zero : ToTime(_worker.DecodedFrame);
+    public TimeSpan DecodedPosition
+    {
+        get
+        {
+            var loaded = _loaded;
+            if (loaded is null)
+                return TimeSpan.Zero;
+
+            // Once decoding has run on into the next one, this one is all decoded.
+            return ToTime(_worker.DecodedTrack == loaded.Track ? _worker.DecodedFrame : loaded.Length ?? _worker.DecodedFrame);
+        }
+    }
 
     /// <summary>
     /// A snapshot for finding out why playback is not well. Cheap enough to poll; the figures are read one after
@@ -425,13 +460,91 @@ public sealed class AudioEngine : IAsyncDisposable
         var generation = NextGeneration();
         _renderer.Playing = false;
         _loaded = null;
+        ForgetNext();
         SetState(AudioEngineState.Closed);
         Volatile.Write(ref _workerFailure, null);
 
-        var opened = await _worker.OpenAsync(generation, source, cancellationToken: cancellationToken);
-        _loaded = new Loaded(opened.Info, opened.Length, opened.CanSeek);
+        var track = ++_tracks;
+        var opened = await _worker.OpenAsync(generation, source, cancellationToken: cancellationToken, track: track);
+        _loaded = new Loaded(opened.Info, opened.Length, opened.CanSeek, track, source);
         Volatile.Write(ref _startFrame, 0);
         SetState(AudioEngineState.Stopped);
+    }
+
+    /// <summary>
+    /// Sets what plays when the current source ends, without a gap, in place of what was set before; null for nothing.
+    /// The source is opened here and now, while playback and other commands carry on. When playback reaches it,
+    /// <see cref="Advanced"/> is raised. <see cref="SeekAsync"/> and <see cref="StopAsync"/> keep it;
+    /// <see cref="OpenAsync"/> and <see cref="CloseAsync"/> drop it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// If the current source has already ended, the new one starts playing at once. The engine reads a little ahead of
+    /// what is heard, so in the last fraction of a second a source set before can no longer be taken back: it plays,
+    /// <see cref="Advanced"/> says which it is, and this one follows it.
+    /// </para>
+    /// <para>
+    /// A call still opening is cancelled by a later one, and by an open or close. If the source cannot be opened this
+    /// throws and what was set before stays. As with <see cref="OpenAsync"/>, a stream that does not get used is
+    /// disposed unless it was made with leaveOpen.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Nothing is open, or the engine is faulted.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled, or the call was overtaken.</exception>
+    public async Task SetNextAsync(AudioSource? source, CancellationToken cancellationToken = default)
+    {
+        IAudioDecoder? decoder = null;
+        var handedOver = false;
+        try
+        {
+            long request;
+            using (await EnterAsync(cancellationToken))
+            {
+                RequireOpen();
+                request = ++_nextRequest;
+                if (source is null)
+                {
+                    if (_queued != 0)
+                        await _worker.SetNextAsync(null);
+
+                    _queued = 0;
+                    return;
+                }
+            }
+
+            // Not on the decoder thread, which has the current source to keep up with.
+            decoder = await Task.Run(() => source.Open(_decoderBackend, _format, cancellationToken), CancellationToken.None);
+
+            using var _ = await EnterAsync(cancellationToken);
+            if (request != _nextRequest || _state is AudioEngineState.Closed or AudioEngineState.Faulted)
+                throw new OperationCanceledException("Another command overtook this one.");
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var next = DecoderTrack.Create(++_tracks, decoder);
+            _following[next.Id] = new Loaded(next.Opened.Info, next.Opened.Length, next.Opened.CanSeek, next.Id, source);
+            await _worker.SetNextAsync(next);
+            handedOver = true; // the worker's now, stream and all
+            _queued = next.Id;
+
+            if (_state == AudioEngineState.Ended)
+                await StartNextAsync();
+        }
+        catch when (!handedOver)
+        {
+            try
+            {
+                if (decoder is not null)
+                    decoder.Dispose();
+                else
+                    source?.Discard();
+            }
+            catch (Exception)
+            {
+                // Why it did not work matters more.
+            }
+
+            throw;
+        }
     }
 
     /// <summary>Plays from where it is; from the start when it has ended.</summary>
@@ -606,6 +719,8 @@ public sealed class AudioEngine : IAsyncDisposable
             throw new ObjectDisposedException(nameof(AudioEngine));
         }
 
+        // A command acts on the source playback has got to, whether or not the monitor has seen it.
+        TakeUpNext();
         return new Releaser(_commands);
     }
 
@@ -631,7 +746,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
         try
         {
-            await _worker.SeekAsync(generation, frame);
+            await _worker.SeekAsync(generation, frame, _loaded!.Track);
         }
         catch (Exception exception)
         {
@@ -655,9 +770,62 @@ public sealed class AudioEngine : IAsyncDisposable
 
         await _worker.CloseAsync();
         _loaded = null;
+        ForgetNext();
         Volatile.Write(ref _startFrame, 0);
         SetState(AudioEngineState.Closed);
         StopDevice();
+    }
+
+    private void ForgetNext()
+    {
+        _nextRequest++;
+        _queued = 0;
+        _following.Clear();
+    }
+
+    /// <summary>Makes the next source the current one, if the renderer has got to it.</summary>
+    private void TakeUpNext()
+    {
+        var (generation, _, track) = _renderer.TrackPosition;
+        if (_loaded is not { } loaded || generation != _generation || track == loaded.Track)
+            return;
+
+        if (_following.Remove(track, out var next))
+            Advance(next);
+    }
+
+    private void Advance(Loaded next)
+    {
+        _loaded = next;
+        Volatile.Write(ref _startFrame, 0);
+        _following.Remove(next.Track);
+        if (_queued == next.Track)
+            _queued = 0;
+
+        Enqueue(() => Advanced?.Invoke(this, new AudioAdvancedEventArgs(next.Source)));
+    }
+
+    /// <summary>
+    /// Plays the next source after the audio has ended: it came too late to follow on, or could not.
+    /// </summary>
+    private async Task StartNextAsync()
+    {
+        var next = _following[_queued];
+        EnsureDeviceRunning();
+        var generation = NextGeneration();
+        try
+        {
+            await _worker.StartNextAsync(generation);
+        }
+        catch (Exception exception)
+        {
+            Fault(exception);
+            throw;
+        }
+
+        Advance(next);
+        _renderer.Playing = true;
+        SetState(AudioEngineState.Playing);
     }
 
     private async Task WaitForSilenceAsync()
@@ -857,7 +1025,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
                 try
                 {
-                    Tick();
+                    await TickAsync();
                 }
                 catch (Exception exception)
                 {
@@ -874,7 +1042,7 @@ public sealed class AudioEngine : IAsyncDisposable
         }
     }
 
-    private void Tick()
+    private async Task TickAsync()
     {
         if (_disposed)
             return;
@@ -908,8 +1076,16 @@ public sealed class AudioEngine : IAsyncDisposable
             Enqueue(() => Error?.Invoke(this, new AudioErrorEventArgs(renderFailure)));
         }
 
+        TakeUpNext();
+
         if (state == AudioEngineState.Playing && _renderer.EndedGeneration == generation)
         {
+            if (_queued != 0 && _worker.HasNext)
+            {
+                await StartNextAsync();
+                return;
+            }
+
             _renderer.Playing = false;
             Enqueue(() => Ended?.Invoke(this, EventArgs.Empty));
             SetState(AudioEngineState.Ended);
