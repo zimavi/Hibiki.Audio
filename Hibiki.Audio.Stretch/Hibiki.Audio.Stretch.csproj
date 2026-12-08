@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Time stretching over the Signalsmith Stretch wrapper. Not packed yet. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Keeps or shifts the pitch while Hibiki Audio changes speed, using Signalsmith Stretch.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio\Hibiki.Audio.csproj" />
+    <ProjectReference Include="..\Hibiki.Audio.Native\Hibiki.Audio.Stretch.Native\Hibiki.Audio.Stretch.Native.csproj" />
+  </ItemGroup>
+</Project>

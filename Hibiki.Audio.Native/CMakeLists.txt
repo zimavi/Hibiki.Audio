@@ -1,13 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
 # The oldest macOS the libraries run on; has to be set before project().
 set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version")
-project(HibikiAudioNative C)
+project(HibikiAudioNative C CXX)
 
 # Static C runtime on Windows, so the library needs no Visual C++ redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
 # ---- hibiki_miniaudio: output --------------------------------------------------------------------------------------
 add_library(hibiki_miniaudio SHARED shim/hibiki_miniaudio.c shim/miniaudio_impl.c shim/hbk_atomic.h)
@@ -46,6 +49,36 @@ set_target_properties(hibiki_miniaudio PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/out"
     LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/out")
 
+# ---- hibiki_stretch: time stretching --------------------------------------------------------------------------------
+add_library(hibiki_stretch SHARED shim/hibiki_stretch.cpp shim/hibiki_stretch.h)
+target_include_directories(hibiki_stretch PUBLIC shim PRIVATE third_party)
+
+# On Linux the C++ runtime goes inside the library, so that it asks nothing of the system beyond glibc. Not every
+# distribution has the static runtime installed; a local build there links the shared one.
+if(UNIX AND NOT APPLE)
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_LINK_OPTIONS -static-libstdc++ -static-libgcc)
+    check_cxx_source_compiles("#include <string>\nint main() { return (int)std::string(\"x\").size(); }" HBK_STATIC_CXX)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(HBK_STATIC_CXX)
+        target_link_options(hibiki_stretch PRIVATE -static-libstdc++ -static-libgcc LINKER:--exclude-libs,ALL)
+    endif()
+endif()
+
+if(MSVC)
+    target_compile_options(hibiki_stretch PRIVATE /EHsc /bigobj)
+else()
+    target_compile_options(hibiki_stretch PRIVATE -O3)
+endif()
+
+set_target_properties(hibiki_stretch PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/out"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/out"
+    LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/out"
+    LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/out")
+
 # ---- tests ---------------------------------------------------------------------------------------------------------
 enable_testing()
 add_executable(miniaudio_smoke tests/miniaudio_smoke.c)
@@ -63,6 +96,17 @@ set_target_properties(miniaudio_smoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/out"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/out")
 add_test(NAME miniaudio_smoke COMMAND miniaudio_smoke)
+
+add_executable(stretch_smoke tests/stretch_smoke.c)
+target_link_libraries(stretch_smoke PRIVATE hibiki_stretch)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(stretch_smoke PRIVATE m)
+endif()
+set_target_properties(stretch_smoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/out"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/out")
+add_test(NAME stretch_smoke COMMAND stretch_smoke)
 
 # Needs a real audio system (plays silence on the default device). Off for CI machines without one.
 option(HBK_HARDWARE_TESTS "Add the test that opens the real default audio device" OFF)

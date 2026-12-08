@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Carries the Signalsmith Stretch wrapper under runtimes/<rid>/native. scripts/build-native fills that folder from
+       the CMake build (it is git-ignored); anything that references this project gets the files in its output.
+       Not packed yet. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <Description>Native time-stretching wrapper for Hibiki Audio.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <NativeAsset Include="runtimes/win-x64/native/hibiki_stretch.dll;
+                          runtimes/linux-x64/native/libhibiki_stretch.so;
+                          runtimes/osx-arm64/native/libhibiki_stretch.dylib" />
+    <None Include="@(NativeAsset->Exists())" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

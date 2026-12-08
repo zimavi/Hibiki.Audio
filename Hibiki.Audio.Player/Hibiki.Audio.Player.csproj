@@ -4,6 +4,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio.Stretch\Hibiki.Audio.Stretch.csproj" />
     <ProjectReference Include="..\Hibiki.Audio.FFmpeg\Hibiki.Audio.FFmpeg.csproj" />
     <ProjectReference Include="..\Hibiki.Audio.Miniaudio\Hibiki.Audio.Miniaudio.csproj" />
   </ItemGroup>

@@ -1,6 +1,6 @@
 # Builds the native libraries with CMake, runs their tests and copies them to where the managed projects look:
-# Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/runtimes/<rid>/native (git-ignored). Windows; scripts/build-native.sh
-# is the Linux and macOS counterpart.
+# Hibiki.Audio.Native/Hibiki.Audio.{Miniaudio,Stretch}.Native/runtimes/<rid>/native (git-ignored). Windows;
+# scripts/build-native.sh is the Linux and macOS counterpart.
 param(
     [string]$Configuration = 'Release'
 )
@@ -20,7 +20,10 @@ if ($LASTEXITCODE -ne 0) { throw 'cmake build failed' }
 ctest --test-dir $build -C $Configuration --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw 'native tests failed' }
 
-$target = Join-Path $native "Hibiki.Audio.Miniaudio.Native/runtimes/$rid/native"
-New-Item -ItemType Directory -Force $target | Out-Null
-Copy-Item (Join-Path $build 'out/hibiki_miniaudio.dll') $target -Force
-Write-Host "Copied hibiki_miniaudio.dll to $target"
+foreach ($component in @(@('Miniaudio', 'hibiki_miniaudio.dll'), @('Stretch', 'hibiki_stretch.dll'))) {
+    $name, $library = $component
+    $target = Join-Path $native "Hibiki.Audio.$name.Native/runtimes/$rid/native"
+    New-Item -ItemType Directory -Force $target | Out-Null
+    Copy-Item (Join-Path $build "out/$library") $target -Force
+    Write-Host "Copied $library to $target"
+}

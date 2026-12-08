@@ -7,6 +7,8 @@ code remains under Apache-2.0.
 |---|---|---|
 | FFmpeg (avutil, avcodec, avformat, swresample) | 9.0.3 | LGPL-2.1-or-later (no GPL, nonfree or version3 components) |
 | miniaudio | 0.11.26 | MIT-0 (MIT No Attribution) |
+| Signalsmith Stretch | 1.4.0 + 1 commit (88061fd) | MIT |
+| Signalsmith Linear | 0.6.6 | MIT |
 
 This software uses code from FFmpeg (https://ffmpeg.org/).
 The corresponding unmodified source archive and build configuration are included
