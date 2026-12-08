@@ -53,10 +53,20 @@ var upcoming = new Queue<string>(args.Skip(1));
 try
 {
     await using var engine = new AudioEngineBuilder().UseMiniaudio().UseFFmpeg().UseStretch().Build();
-    engine.Error += (_, e) => messages.Enqueue($"error: {e.Exception.Message}");
+    var finished = false; // set by the events, so that their messages are in before the loop stops
+    engine.Error += (_, e) =>
+    {
+        messages.Enqueue($"error: {e.Exception.Message}");
+        if (engine.State == AudioEngineState.Faulted)
+            Volatile.Write(ref finished, true);
+    };
     engine.DeviceChanged += (_, _) => messages.Enqueue(Output(engine));
     var interactive = !Console.IsInputRedirected;
-    engine.Ended += (_, _) => messages.Enqueue(interactive ? "end of file; space plays it again" : "end of file");
+    engine.Ended += (_, _) =>
+    {
+        messages.Enqueue(interactive ? "end of file; space plays it again" : "end of file");
+        Volatile.Write(ref finished, true);
+    };
     engine.Advanced += async (_, e) =>
     {
         messages.Enqueue($"now: {Path.GetFileName(e.Source.Path)}");
@@ -101,14 +111,13 @@ try
             status.Restart();
         }
 
-        if (!interactive && engine.State is AudioEngineState.Ended or AudioEngineState.Faulted)
+        if (!interactive && Volatile.Read(ref finished))
             break;
 
         // Short, so that a key is acted on at once; the status line needs no such hurry.
         await Task.Delay(10);
     }
 
-    // Events arrive on their own thread, after the state they tell of; disposing waits for the last of them.
     var faulted = engine.State == AudioEngineState.Faulted;
     await engine.DisposeAsync();
     while (messages.TryDequeue(out var message))

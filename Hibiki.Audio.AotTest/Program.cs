@@ -88,7 +88,7 @@ await engine.OpenAsync(AudioSource.FromFile(flac));
 await PlayToTheEnd("a time-stretched file");
 
 var bypassed = engine.GetDiagnostics().BypassedProcessors;
-await engine.DisposeAsync(); // and with it, every event has been delivered
+await engine.DisposeAsync(); // events come in order, so any error was in before the last Ended waited for
 Check(bypassed == 0 && errors.IsEmpty, $"no errors: {bypassed} bypassed, {string.Join("; ", errors.Select(e => e.Message))}");
 
 Console.WriteLine(failures == 0 ? $"all passed, {files.Length} formats" : $"{failures} failed");

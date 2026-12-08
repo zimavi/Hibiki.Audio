@@ -185,9 +185,11 @@ public sealed class AudioEngineTests : IAsyncLifetime
         await _engine.CloseAsync(TestContext.Current.CancellationToken);
         await _engine.CloseAsync(TestContext.Current.CancellationToken);
 
-        // Events come later, on a thread of their own; disposing waits for the last, so none can be missed.
-        await _engine.DisposeAsync();
-        Assert.Equal("Closed>Stopped, Stopped>Playing, Playing>Closed", Events());
+        // Events come later, on a thread of their own, in order: once this one's has come, all before it have.
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        const string expected = "Closed>Stopped, Stopped>Playing, Playing>Closed, Closed>Stopped";
+        await Eventually(() => Events().Length >= expected.Length, "the events");
+        Assert.Equal(expected, Events());
     }
 
     [Fact]
@@ -679,6 +681,31 @@ public sealed class AudioEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task No_event_is_raised_once_disposal_has_begun()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var raised = 0;
+        _engine.StateChanged += (_, _) =>
+        {
+            Interlocked.Increment(ref raised);
+            entered.Set();
+            release.Wait(Timeout);
+        };
+
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        Assert.True(entered.Wait(Timeout, TestContext.Current.CancellationToken));
+        await _engine.PlayAsync(TestContext.Current.CancellationToken); // its event waits behind the first
+
+        var disposing = _engine.DisposeAsync();
+        await Eventually(() => Xunit.Record.Exception(() => _engine.GetDevices()) is ObjectDisposedException, "disposal");
+        release.Set();
+        await disposing;
+
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
     public async Task Disposing_releases_everything_and_later_calls_throw()
     {
         var made = new List<ToneDecoder>();
@@ -692,7 +719,7 @@ public sealed class AudioEngineTests : IAsyncLifetime
         Assert.True(Device.Disposed);
         Assert.True(_backend.Disposed);
         Assert.False(Device.Running);
-        Assert.Contains("Playing>Closed", Events());
+        Assert.Equal(AudioEngineState.Closed, _engine.State);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => _engine.PlayAsync(TestContext.Current.CancellationToken));
     }
 

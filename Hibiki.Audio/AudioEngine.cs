@@ -638,7 +638,10 @@ public sealed class AudioEngine : IAsyncDisposable
             await CloseCoreAsync();
     }
 
-    /// <summary>Closes, stops every thread, and releases the device and the backends given to the builder.</summary>
+    /// <summary>
+    /// Closes, stops every thread, and releases the device and the backends given to the builder. Once this has begun no
+    /// further event is raised; a handler already running is waited for only until it returns or first awaits.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         await _commands.WaitAsync();
@@ -1108,6 +1111,10 @@ public sealed class AudioEngine : IAsyncDisposable
     {
         await foreach (var raise in _events.Reader.ReadAllAsync())
         {
+            // Dropped once disposal has begun: a handler that then called the engine would only be thrown at.
+            if (_disposed)
+                continue;
+
             try
             {
                 raise();
