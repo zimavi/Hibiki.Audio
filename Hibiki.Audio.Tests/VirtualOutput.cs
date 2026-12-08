@@ -138,7 +138,8 @@ internal sealed class VirtualOutputDevice(AudioFormat format, int periodFrames, 
                     _captured.AddRange(block);
             }
 
-            Thread.Sleep(1);
+            // Not shorter: where this is exact, the device outruns the decoder thread and the ring runs dry.
+            Thread.Sleep(10);
         }
     }
 }
