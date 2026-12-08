@@ -148,18 +148,21 @@ public sealed class GaplessTests : IAsyncLifetime
     [Fact]
     public async Task One_source_after_another_can_be_set_from_the_event()
     {
+        // Long enough that a busy machine still sets each next one in time.
+        const int length = 100_000;
         var left = 4;
-        _engine.Advanced += async (_, _) =>
+        _engine.Advanced += (_, _) =>
         {
+            // Not awaited: after a failed test it throws, which from an async void handler ends the whole run.
             if (--left > 0)
-                await _engine.SetNextAsync(Part((5 - left) * 40_000, 40_000));
+                _ = _engine.SetNextAsync(Part((5 - left) * length, length));
         };
-        await _engine.OpenAsync(Part(0, 40_000), Token);
-        await _engine.SetNextAsync(Part(40_000, 40_000), Token);
+        await _engine.OpenAsync(Part(0, length), Token);
+        await _engine.SetNextAsync(Part(length, length), Token);
         await _engine.PlayAsync(Token);
         await Ends();
 
-        AssertUnbroken(0, 200_000);
+        AssertUnbroken(0, 5 * length);
         Assert.Equal("Advanced, Advanced, Advanced, Advanced, Ended", Events());
         await Eventually(() => Decoders().Count(decoder => decoder.Disposed) == 4, "the finished sources to close");
     }

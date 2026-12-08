@@ -443,13 +443,14 @@ public sealed class AudioEngineTests : IAsyncLifetime
         backend.Missing = "headphones";
         backend.Device!.Stalled = true;
 
-        await Eventually(() => backend.Opened.Count == 2, "the new device");
+        // The engine takes a device after the backend has counted it: wait for both.
+        await Eventually(() => backend.Opened.Count == 2 && engine.CurrentDevice is not null, "the new device");
         Assert.Equal(["headphones", null], backend.Opened);
         Assert.Equal(AudioEngineState.Playing, engine.State);
 
         backend.Missing = null; // plugged in again: the audio does not jump back, even at the next replacement
         backend.Device!.Stalled = true;
-        await Eventually(() => backend.Opened.Count == 3, "another device");
+        await Eventually(() => backend.Opened.Count == 3 && engine.CurrentDevice is not null, "another device");
         Assert.Equal(["headphones", null, null], backend.Opened);
         Assert.True(engine.CurrentDevice!.IsDefault);
     }
