@@ -132,15 +132,19 @@ public class SpeedTests
     [Fact]
     public void Reading_allocates_nothing()
     {
-        _ring.Write(Tone(1000, Rate));
+        var tone = Tone(1000, 2048);
         var block = new float[Block];
+        _ring.Write(tone);
         _stage.Read(block, 1.3, null);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 40; i++)
-            _stage.Read(block, i % 2 == 0 ? 1.7 : 0.6, null);
-
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        TestAudio.AssertAllocatesNothing(() =>
+        {
+            for (var i = 0; i < 40; i++)
+            {
+                _ring.Write(tone);
+                _stage.Read(block, i % 2 == 0 ? 1.7 : 0.6, null);
+            }
+        });
     }
 
     [Fact]

@@ -98,15 +98,15 @@ public class PcmRingBufferTests
         ring.Write(block);
         ring.Read(block);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++)
+        TestAudio.AssertAllocatesNothing(() =>
         {
-            ring.Write(block);
-            ring.Read(block);
-            ring.SkipTo(ring.WritePosition);
-        }
-
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            for (var i = 0; i < 1000; i++)
+            {
+                ring.Write(block);
+                ring.Read(block);
+                ring.SkipTo(ring.WritePosition);
+            }
+        });
     }
 
     [Fact]

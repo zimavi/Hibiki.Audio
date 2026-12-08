@@ -482,21 +482,21 @@ public class AudioRendererTests
             _renderer.Render(block);
         }
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 2000; i++)
+        TestAudio.AssertAllocatesNothing(() =>
         {
-            _ring.Write(chunk);
-            _renderer.Render(block);
-            _ = _renderer.Position;
-            if (i % 500 == 0)
+            for (var i = 0; i < 2000; i++)
             {
-                _renderer.Playing = false; // fades allocate nothing either
+                _ring.Write(chunk);
                 _renderer.Render(block);
-                _renderer.Playing = true;
+                _ = _renderer.Position;
+                if (i % 500 == 0)
+                {
+                    _renderer.Playing = false; // fades allocate nothing either
+                    _renderer.Render(block);
+                    _renderer.Playing = true;
+                }
             }
-        }
-
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        });
     }
 
     [Fact]

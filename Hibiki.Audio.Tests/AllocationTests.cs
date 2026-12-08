@@ -24,22 +24,25 @@ public class AllocationTests
         for (var i = 0; i < 100; i++)
             Block();
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++)
-            Block();
-
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        TestAudio.AssertAllocatesNothing(() =>
+        {
+            for (var i = 0; i < 1000; i++)
+                Block();
+        });
 
         // Nor does a block with an entry fading in and another fading out.
-        var leaving = pipeline.Register(AudioPipelineStage.Dynamics, new GainProcessor(0.5f));
-        Block();
-        leaving.Dispose();
-        pipeline.Register(AudioPipelineStage.Spatial, static (Span<float> s, in AudioProcessingContext _) => s[0] += 0);
-        equalizer.Bands = [new EqualizerBand(EqualizerFilterType.LowPass, 5000, Slope: 48)]; // and a filter moving
-
-        before = GC.GetAllocatedBytesForCurrentThread();
-        pipeline.Process(samples, in context);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        var frequency = 5000;
+        TestAudio.AssertAllocatesNothing(
+            () => pipeline.Process(samples, in context),
+            prepare: () =>
+            {
+                var leaving = pipeline.Register(AudioPipelineStage.Dynamics, new GainProcessor(0.5f));
+                Block();
+                leaving.Dispose();
+                pipeline.Register(AudioPipelineStage.Spatial, static (Span<float> s, in AudioProcessingContext _) => s[0] += 0);
+                frequency += 100; // and a filter moving
+                equalizer.Bands = [new EqualizerBand(EqualizerFilterType.LowPass, frequency, Slope: 48)];
+            });
 
         void Block()
         {

@@ -132,14 +132,9 @@ public class OutputSafetyStageTests
     {
         var stage = new OutputSafetyStage(TestAudio.Stereo);
         var block = TestAudio.Sine(512);
+        stage.Process(block);
 
-        // The warm-up takes the same paths as what is measured.
-        Run();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        Run();
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-
-        void Run()
+        TestAudio.AssertAllocatesNothing(() =>
         {
             for (var i = 0; i < 1000; i++)
             {
@@ -149,6 +144,6 @@ public class OutputSafetyStageTests
                 if (i % 100 == 0)
                     stage.Reset();
             }
-        }
+        });
     }
 }
