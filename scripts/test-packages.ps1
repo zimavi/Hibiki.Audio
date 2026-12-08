@@ -13,8 +13,10 @@ $expected = @{
     "Hibiki.Audio.Full" = $version
     "Hibiki.Audio.Miniaudio" = $version
     "Hibiki.Audio.FFmpeg" = $version
+    "Hibiki.Audio.Stretch" = $version
     "Hibiki.Audio.Miniaudio.Native" = (Get-Content -Raw (Join-Path $root "Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/version.txt")).Trim()
     "Hibiki.Audio.FFmpeg.Native" = (Get-Content -Raw (Join-Path $root "Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/version.txt")).Trim()
+    "Hibiki.Audio.Stretch.Native" = (Get-Content -Raw (Join-Path $root "Hibiki.Audio.Native/Hibiki.Audio.Stretch.Native/version.txt")).Trim()
 }
 
 foreach ($id in $expected.Keys) {

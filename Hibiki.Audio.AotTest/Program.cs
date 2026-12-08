@@ -7,6 +7,7 @@ using Hibiki.Audio.FFmpeg;
 using Hibiki.Audio.Miniaudio;
 using Hibiki.Audio.Pipeline;
 using Hibiki.Audio.Processors;
+using Hibiki.Audio.Stretch;
 
 // Goes through what could work with a JIT and break without one: the native callbacks both ways, managed streams,
 // the pipeline and the events. The exit code is the number of checks that failed.
@@ -17,7 +18,7 @@ var expectJit = args.Contains("--jit", StringComparer.Ordinal);
 Check(RuntimeFeature.IsDynamicCodeSupported == expectJit,
     expectJit ? "running with the JIT" : "compiled ahead of time (publish with -p:PublishAot=true)");
 
-var engine = new AudioEngineBuilder().UseOutput(MiniaudioOutputBackend.CreateNull()).UseFFmpeg().Build();
+var engine = new AudioEngineBuilder().UseOutput(MiniaudioOutputBackend.CreateNull()).UseFFmpeg().UseStretch().Build();
 var errors = new ConcurrentQueue<Exception>();
 engine.Error += (_, e) => errors.Enqueue(e.Exception);
 var ended = new SemaphoreSlim(0);
@@ -79,6 +80,12 @@ await engine.SetDeviceAsync(engine.GetDevices()[0].Id);
 await engine.SetDeviceAsync(null);
 Check(engine.CurrentDevice is { IsDefault: true, Name.Length: > 0 }, "the device was switched and back");
 Check(await ended.WaitAsync(TimeSpan.FromSeconds(10)), "playback ends after switching devices");
+
+engine.Speed = 1.5;
+engine.KeepPitch = true;
+engine.PitchShift = 3;
+await engine.OpenAsync(AudioSource.FromFile(flac));
+await PlayToTheEnd("a time-stretched file");
 
 var bypassed = engine.GetDiagnostics().BypassedProcessors;
 await engine.DisposeAsync(); // and with it, every event has been delivered

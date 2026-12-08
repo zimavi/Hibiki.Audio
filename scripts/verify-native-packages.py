@@ -7,7 +7,7 @@ from zipfile import ZipFile
 
 root = Path(__file__).resolve().parent.parent
 packages = Path(sys.argv[1])
-for component in ("FFmpeg", "Miniaudio"):
+for component in ("FFmpeg", "Miniaudio", "Stretch"):
     name = f"Hibiki.Audio.{component}.Native"
     project = root / "Hibiki.Audio.Native" / name
     version = (project / "version.txt").read_text().strip()
@@ -28,8 +28,11 @@ for component in ("FFmpeg", "Miniaudio"):
             records = [f"source/configure-{rid}.txt"
                        for rid in ("win-x64", "linux-x64", "osx-arm64")]
             required.update(records)
-        else:
+        elif component == "Miniaudio":
             required.add("licenses/miniaudio/LICENSE.txt")
+        else:
+            required |= {"licenses/signalsmith-stretch/LICENSE.txt",
+                         "licenses/signalsmith-linear/LICENSE.txt"}
         if missing := required - files:
             raise SystemExit(f"{name}: missing {sorted(missing)}")
         if any(file.startswith("lib/") and file.endswith(".dll") for file in files):

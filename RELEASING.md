@@ -7,11 +7,12 @@ was 0.1.0-alpha.1.
 ## Package versions
 
 The root version.txt is the version of Hibiki.Audio, Hibiki.Audio.FFmpeg,
-Hibiki.Audio.Miniaudio and Hibiki.Audio.Full. The native package versions live
+Hibiki.Audio.Miniaudio, Hibiki.Audio.Stretch and Hibiki.Audio.Full. The native package versions live
 independently in these files:
 
 - Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/version.txt
 - Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/version.txt
+- Hibiki.Audio.Native/Hibiki.Audio.Stretch.Native/version.txt
 
 Bump a native version if that component's native libraries, wrapper ABI,
 build configuration or bundled redistribution material changes. Do not reuse
@@ -80,13 +81,13 @@ after the workflow succeeds. NuGet indexing may take time.
 
 ## GitHub release assets
 
-- Six ZIP archives: one for each native component and each supported RID.
+- Nine ZIP archives: one for each native component and each supported RID.
   Each contains its applicable libraries, license texts and notices.
 - FFmpeg's exact upstream source tarball, with the native package version in
   its asset filename.
 - FFmpeg build ZIP with the build script, wrapper sources, test and per-RID
   configuration/compiler records.
-- SHA256SUMS.txt for the eight archives.
+- SHA256SUMS.txt for the eleven archives.
 
 For source rebuilding and library replacement, see
 [Hibiki.Audio.Native/LICENSING.md](Hibiki.Audio.Native/LICENSING.md).

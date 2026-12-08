@@ -121,12 +121,12 @@ jobs:
               --source https://api.nuget.org/v3/index.json "$@"
           }
           # A conflict on a new native version fails; rerun to retrieve and verify the published bytes.
-          for component in FFmpeg Miniaudio; do
+          for component in FFmpeg Miniaudio Stretch; do
             id="Hibiki.Audio.$component.Native"
             native_version=$(tr -d '[:space:]' < "Hibiki.Audio.Native/$id/version.txt")
             push_package "$id.$native_version.nupkg"
           done
-          for id in Hibiki.Audio Hibiki.Audio.FFmpeg Hibiki.Audio.Miniaudio Hibiki.Audio.Full; do
+          for id in Hibiki.Audio Hibiki.Audio.FFmpeg Hibiki.Audio.Miniaudio Hibiki.Audio.Stretch Hibiki.Audio.Full; do
             push_package "$id.$version.nupkg" --skip-duplicate
           done
 

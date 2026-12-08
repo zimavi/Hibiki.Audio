@@ -1,11 +1,12 @@
 # Hibiki.Audio.Native
 
 The C layer: small flat wrappers with an opaque-handle interface, so the managed code never touches a miniaudio or
-FFmpeg struct. One shared library per half.
+FFmpeg struct. One shared library per job.
 
 | Library | Source | Status |
 |---|---|---|
 | `hibiki_miniaudio` (output) | `shim/hibiki_miniaudio.{h,c}` over the vendored miniaudio in `third_party/miniaudio` | built, tested against the null device and a real device |
+| `hibiki_stretch` (time stretching) | `shim/hibiki_stretch.{h,cpp}` over the vendored Signalsmith headers in `third_party` | used by `Hibiki.Audio.Stretch` |
 | `hibiki_ffmpeg` (decoding) | `shim/hibiki_ffmpeg.{h,c}` over Hibiki's FFmpeg build (below) | used by `Hibiki.Audio.FFmpeg`; tested by its format tests |
 
 ## Build and test
@@ -17,7 +18,9 @@ ctest --test-dir Hibiki.Audio.Native/build/<name> -C Release --output-on-failure
 ```
 
 Windows uses the installed Visual Studio (`-G "Visual Studio 18 2026" -A x64`, with a static C runtime, so no Visual C++
-redistributable is needed). Linux uses gcc and needs nothing but libc: miniaudio loads PulseAudio and ALSA at run time.
+redistributable is needed). Linux uses gcc and g++. miniaudio needs nothing but libc: it loads PulseAudio and ALSA at run
+time. The stretcher is C++, and its runtime is linked into the library where the static one is installed, as on the CI
+machines that build releases; otherwise the library uses the system's `libstdc++`.
 Everything built lands in `build/<name>/out`.
 
 `ctest` uses miniaudio's null device. To also open the real default device and play silence on it, configure with
@@ -86,4 +89,4 @@ See [LICENSING.md](LICENSING.md).
 - Device ids are `<audio system>:<hex of miniaudio's id bytes>`: stable, and refused by a context of another system.
 - Timing is measured in the audio callback (gap between callbacks, time spent in the managed callback) for the
   dropout test of increment 4.
-- Only `hbk_ma_*` symbols are exported.
+- Only `hbk_ma_*` symbols are exported by the output library, and `hbk_st_*` by the stretcher.

@@ -172,14 +172,23 @@ public class TimeStretchTests
     public void Stretching_allocates_nothing()
     {
         _ring.Write(Counting(0, Frames));
-        Read(2, 1.2, stretch: true);
-        Read(1, 1.2, stretch: false);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 30; i++)
-            _stage.Read(_block, i % 2 == 0 ? 1.7 : 0.6, null, stretch: i % 5 != 0);
+        // The warm-up takes the same paths as what is measured: both speeds, starting and stopping the stretcher.
+        void Read(int i) => _stage.Read(_block, i % 2 == 0 ? 1.7 : 0.6, null, stretch: i % 5 != 0);
+        for (var i = 0; i < 40; i++)
+            Read(i);
 
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        var allocated = new long[40];
+        for (var i = 0; i < allocated.Length; i++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Read(i);
+            allocated[i] = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Assert.True(
+            allocated.All(bytes => bytes == 0),
+            "Allocated at: " + string.Join(", ", allocated.Select((bytes, i) => (bytes, i)).Where(x => x.bytes != 0)));
     }
 
     [Theory]

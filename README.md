@@ -1,6 +1,6 @@
 # Hibiki Audio (ヒビキ)
 
-A cross-platform audio engine for .NET: FFmpeg decoding, miniaudio output, and a managed DSP pipeline.
+A cross-platform audio engine for .NET: FFmpeg decoding, miniaudio output, time stretching and a managed DSP pipeline.
 
 **Status: early prerelease.** The API may change. Hibiki plays files and .NET streams, supports device switching,
 real-time DSP and analysis taps, and has NativeAOT smoke tests. See the [wiki](https://github.com/zimavi/Hibiki.Audio/wiki)
@@ -16,7 +16,7 @@ Requires .NET 10. Supported native targets:
 | linux-x64 | PulseAudio or ALSA | glibc 2.35 |
 | osx-arm64 | CoreAudio | macOS 15, Apple Silicon |
 
-Install both default backends and their native libraries from
+Install the default backends, time stretching and their native libraries from
 [NuGet.org](https://www.nuget.org/packages/Hibiki.Audio.Full) with one command:
 
 ```bash
@@ -24,15 +24,16 @@ dotnet add package Hibiki.Audio.Full --prerelease
 ```
 
 Applications that need only the engine can use `Hibiki.Audio`; choose `Hibiki.Audio.Miniaudio` and/or
-`Hibiki.Audio.FFmpeg` separately as needed. Each backend brings its respective native package and the core.
+`Hibiki.Audio.FFmpeg` separately as needed, plus `Hibiki.Audio.Stretch` to keep or shift pitch. Each brings its respective native package and the core.
 Native libraries are selected by runtime identifier; no separate native build is necessary when consuming these packages.
 
 ```csharp
 using Hibiki.Audio;
 using Hibiki.Audio.FFmpeg;
 using Hibiki.Audio.Miniaudio;
+using Hibiki.Audio.Stretch;
 
-await using var engine = new AudioEngineBuilder().UseMiniaudio().UseFFmpeg().Build();
+await using var engine = new AudioEngineBuilder().UseMiniaudio().UseFFmpeg().UseStretch().Build();
 var finished = new TaskCompletionSource();
 engine.Ended += (_, _) => finished.TrySetResult();
 engine.Error += (_, e) => finished.TrySetException(e.Exception);

@@ -1,17 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Carries the Signalsmith Stretch wrapper under runtimes/<rid>/native. scripts/build-native fills that folder from
-       the CMake build (it is git-ignored); anything that references this project gets the files in its output.
-       Not packed yet. -->
+       the CMake build (it is git-ignored); anything that references this project gets the files in its output. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
     <IncludeBuildOutput>false</IncludeBuildOutput>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt').Trim())</Version>
     <Description>Native time-stretching wrapper for Hibiki Audio.</Description>
+    <PackageLicenseExpression>Apache-2.0 AND MIT</PackageLicenseExpression>
   </PropertyGroup>
 
   <ItemGroup>
     <NativeAsset Include="runtimes/win-x64/native/hibiki_stretch.dll;
                           runtimes/linux-x64/native/libhibiki_stretch.so;
                           runtimes/osx-arm64/native/libhibiki_stretch.dylib" />
-    <None Include="@(NativeAsset->Exists())" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(NativeAsset->Exists())"
+          CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="%(Identity)" />
+    <None Include="_._" Pack="true" PackagePath="lib/net10.0/" />
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="../LICENSING.md" Pack="true" PackagePath="/" />
+    <None Include="../third_party/signalsmith-stretch/LICENSE.txt" Pack="true" PackagePath="licenses/signalsmith-stretch/" />
+    <None Include="../third_party/signalsmith-linear/LICENSE.txt" Pack="true" PackagePath="licenses/signalsmith-linear/" />
   </ItemGroup>
+  <!-- A source checkout can build with just the host RID (or none), but a NuGet release must be complete. -->
+  <Target Name="ValidateNativePackage" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('%(NativeAsset.Identity)')" Text="Missing native package asset: %(NativeAsset.Identity). Build all supported RIDs before packing." />
+  </Target>
 </Project>

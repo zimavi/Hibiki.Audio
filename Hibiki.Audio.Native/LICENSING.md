@@ -71,6 +71,15 @@ available in the repository under Hibiki.Audio.Native/third_party/miniaudio
 and Hibiki.Audio.Native/shim. The native build scripts and CMake configuration
 are in the same repository.
 
+## Signalsmith Stretch
+
+Hibiki.Audio.Stretch.Native incorporates Signalsmith Stretch and Signalsmith
+Linear, both under the MIT license. Their license texts, which must accompany
+copies of the library, are included at licenses/signalsmith-stretch/LICENSE.txt
+and licenses/signalsmith-linear/LICENSE.txt. The vendored sources, with the exact
+versions, and Hibiki's wrapper are available in the repository under
+Hibiki.Audio.Native/third_party and Hibiki.Audio.Native/shim.
+
 ## Redistribution
 
 When redistributing Hibiki's FFmpeg libraries, preserve the applicable

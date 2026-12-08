@@ -61,7 +61,7 @@ jobs:
             Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/source
             Hibiki.Audio.Native/build/ffmpeg-win-x64
 
-  # The miniaudio wrapper, built with the platform's own compiler, and both managed backends on top of the native
+  # The miniaudio and stretch wrappers, built with the platform's own compiler, and the managed backends on top of the native
   # libraries. Tests use miniaudio's null device: no sound hardware. (The test that opens the real device skips without
   # HIBIKI_REAL_AUDIO.) macos-15 is Apple Silicon and the oldest macOS the libraries are built for.
   native:
@@ -122,6 +122,12 @@ jobs:
           path: Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/runtimes/${{ matrix.rid }}/native/
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stretch-${{ matrix.rid }}
+          path: Hibiki.Audio.Native/Hibiki.Audio.Stretch.Native/runtimes/${{ matrix.rid }}/native/
+          if-no-files-found: error
+
       - if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7
         with:
@@ -166,6 +172,21 @@ jobs:
         with:
           name: miniaudio-osx-arm64
           path: Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/runtimes/osx-arm64/native
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: stretch-win-x64
+          path: Hibiki.Audio.Native/Hibiki.Audio.Stretch.Native/runtimes/win-x64/native
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: stretch-linux-x64
+          path: Hibiki.Audio.Native/Hibiki.Audio.Stretch.Native/runtimes/linux-x64/native
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: stretch-osx-arm64
+          path: Hibiki.Audio.Native/Hibiki.Audio.Stretch.Native/runtimes/osx-arm64/native
 
       - run: dotnet pack Hibiki.Audio.slnx -c Release -p:ContinuousIntegrationBuild=true -o artifacts/packages
 

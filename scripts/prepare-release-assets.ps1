@@ -32,7 +32,7 @@ function Copy-ArchiveEntries($source, $destination, [string[]] $names) {
     } finally { $archive.Dispose() }
 }
 
-foreach ($component in @("FFmpeg", "Miniaudio")) {
+foreach ($component in @("FFmpeg", "Miniaudio", "Stretch")) {
     $id = "Hibiki.Audio.$component.Native"
     $project = Join-Path $root "Hibiki.Audio.Native/$id"
     $version = (Get-Content -Raw (Join-Path $project "version.txt")).Trim()
