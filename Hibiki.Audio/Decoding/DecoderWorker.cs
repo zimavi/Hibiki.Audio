@@ -81,6 +81,7 @@ internal sealed class DecoderWorker : IDisposable
     private DecoderTrack? _next; // to follow it
     private DecoderTrack? _previous; // decoded to its end, but still being heard: _current follows on from it
     private long _boundary; // the ring position where _current begins, while there is a _previous
+    private long _boundaryFrame; // and the frame of _previous that it begins at
     private bool _dropCurrent; // _current follows on too late to be taken back, but is no longer wanted again
     private bool _finished; // _current has given its last frame
     private long _generation;
@@ -369,6 +370,7 @@ internal sealed class DecoderWorker : IDisposable
                 _previous = null;
                 _finished = true;
                 Volatile.Write(ref _decodedTrack, _current.Id);
+                Volatile.Write(ref _decodedFrame, _boundaryFrame);
                 Resume();
             }
             else
@@ -492,7 +494,8 @@ internal sealed class DecoderWorker : IDisposable
 
         // _decodedFrame is the finished track's length, as far as the audio goes.
         _boundary = _ring.WritePosition;
-        _renderer.PublishBoundary(_generation, _decodedFrame, next.Id);
+        _boundaryFrame = _decodedFrame;
+        _renderer.PublishBoundary(_generation, _boundaryFrame, next.Id);
         _previous = _current;
         _current = next;
         _dropCurrent = false;

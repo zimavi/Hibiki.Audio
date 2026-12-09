@@ -263,6 +263,7 @@ public sealed class GaplessTests : IAsyncLifetime
 
         AssertUnbroken(0, 10_000);
         Assert.Same(replacement, Assert.Single(AdvancedTo()));
+        Assert.Equal(TimeSpan.FromSeconds(6000.0 / Rate), _engine.RenderedPosition); // counted from where it starts
     }
 
     [Fact]
