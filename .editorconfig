@@ -387,3 +387,6 @@ dotnet_naming_style.s_camelcase.required_suffix =
 dotnet_naming_style.s_camelcase.word_separator = 
 dotnet_naming_style.s_camelcase.capitalization = camel_case
 
+# Library code never needs the caller's context, and a caller blocking on it would deadlock.
+[{Hibiki.Audio,Hibiki.Audio.FFmpeg,Hibiki.Audio.Miniaudio,Hibiki.Audio.Stretch}/**.cs]
+dotnet_diagnostic.CA2007.severity = warning

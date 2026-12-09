@@ -381,7 +381,7 @@ public sealed class AudioEngine : IAsyncDisposable
     public async Task SetDeviceAsync(string? deviceId, CancellationToken cancellationToken = default)
     {
         var chosen = string.IsNullOrEmpty(deviceId) ? null : deviceId;
-        using var _ = await EnterAsync(cancellationToken);
+        using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
         var old = _device;
         if (old is not null && chosen == _deviceId)
             return;
@@ -395,8 +395,8 @@ public sealed class AudioEngine : IAsyncDisposable
             {
                 // Let the sound die away: the ramp, then what the device still holds.
                 _renderer.Playing = false;
-                await WaitForSilenceAsync();
-                await Task.Delay(ToTime(old?.LatencyFrames ?? 0), CancellationToken.None);
+                await WaitForSilenceAsync().ConfigureAwait(false);
+                await Task.Delay(ToTime(old?.LatencyFrames ?? 0), CancellationToken.None).ConfigureAwait(false);
 
                 // Stopped first: two devices must never render at once.
                 TryTo(old, device => device.Stop());
@@ -435,7 +435,7 @@ public sealed class AudioEngine : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(source);
         try
         {
-            await OpenCoreAsync(source, cancellationToken);
+            await OpenCoreAsync(source, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -454,7 +454,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
     private async Task OpenCoreAsync(AudioSource source, CancellationToken cancellationToken)
     {
-        using var _ = await EnterAsync(cancellationToken);
+        using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
 
         EnsureDeviceRunning();
         var generation = NextGeneration();
@@ -465,7 +465,7 @@ public sealed class AudioEngine : IAsyncDisposable
         Volatile.Write(ref _workerFailure, null);
 
         var track = ++_tracks;
-        var opened = await _worker.OpenAsync(generation, source, cancellationToken: cancellationToken, track: track);
+        var opened = await _worker.OpenAsync(generation, source, cancellationToken: cancellationToken, track: track).ConfigureAwait(false);
         _loaded = new Loaded(opened.Info, opened.Length, opened.CanSeek, track, source);
         Volatile.Write(ref _startFrame, 0);
         SetState(AudioEngineState.Stopped);
@@ -498,14 +498,14 @@ public sealed class AudioEngine : IAsyncDisposable
         try
         {
             long request;
-            using (await EnterAsync(cancellationToken))
+            using (await EnterAsync(cancellationToken).ConfigureAwait(false))
             {
                 RequireOpen();
                 request = ++_nextRequest;
                 if (source is null)
                 {
                     if (_queued != 0)
-                        await _worker.SetNextAsync(null);
+                        await _worker.SetNextAsync(null).ConfigureAwait(false);
 
                     _queued = 0;
                     return;
@@ -513,21 +513,21 @@ public sealed class AudioEngine : IAsyncDisposable
             }
 
             // Not on the decoder thread, which has the current source to keep up with.
-            decoder = await Task.Run(() => source.Open(_decoderBackend, _format, cancellationToken), CancellationToken.None);
+            decoder = await Task.Run(() => source.Open(_decoderBackend, _format, cancellationToken), CancellationToken.None).ConfigureAwait(false);
 
-            using var _ = await EnterAsync(cancellationToken);
+            using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
             if (request != _nextRequest || _state is AudioEngineState.Closed or AudioEngineState.Faulted)
                 throw new OperationCanceledException("Another command overtook this one.");
 
             cancellationToken.ThrowIfCancellationRequested();
             var next = DecoderTrack.Create(++_tracks, decoder);
             _following[next.Id] = new Loaded(next.Opened.Info, next.Opened.Length, next.Opened.CanSeek, next.Id, source);
-            await _worker.SetNextAsync(next);
+            await _worker.SetNextAsync(next).ConfigureAwait(false);
             handedOver = true; // the worker's now, stream and all
             _queued = next.Id;
 
             if (_state == AudioEngineState.Ended)
-                await StartNextAsync();
+                await StartNextAsync().ConfigureAwait(false);
         }
         catch when (!handedOver)
         {
@@ -552,7 +552,7 @@ public sealed class AudioEngine : IAsyncDisposable
     /// <exception cref="AudioBackendException">The output device could not be started; nothing has changed.</exception>
     public async Task PlayAsync(CancellationToken cancellationToken = default)
     {
-        using var _ = await EnterAsync(cancellationToken);
+        using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
         RequireOpen();
         if (_state == AudioEngineState.Playing)
             return;
@@ -562,7 +562,7 @@ public sealed class AudioEngine : IAsyncDisposable
             if (!_loaded!.CanSeek)
                 throw new InvalidOperationException("The source ended and cannot seek back to the start.");
 
-            await SeekCoreAsync(0);
+            await SeekCoreAsync(0).ConfigureAwait(false);
         }
 
         EnsureDeviceRunning();
@@ -573,7 +573,7 @@ public sealed class AudioEngine : IAsyncDisposable
     /// <summary>Fades out and holds the position. Does nothing unless playing.</summary>
     public async Task PauseAsync(CancellationToken cancellationToken = default)
     {
-        using var _ = await EnterAsync(cancellationToken);
+        using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
         RequireOpen();
         if (_state != AudioEngineState.Playing)
             return;
@@ -588,18 +588,18 @@ public sealed class AudioEngine : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Nothing is open, or the engine is faulted.</exception>
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        using var _ = await EnterAsync(cancellationToken);
+        using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
         RequireOpen();
 
         if (!_loaded!.CanSeek)
         {
-            await CloseCoreAsync();
+            await CloseCoreAsync().ConfigureAwait(false);
             return;
         }
 
         _renderer.Playing = false;
         if (!(_state == AudioEngineState.Stopped && Volatile.Read(ref _startFrame) == 0))
-            await SeekCoreAsync(0);
+            await SeekCoreAsync(0).ConfigureAwait(false);
 
         SetState(AudioEngineState.Stopped);
     }
@@ -614,7 +614,7 @@ public sealed class AudioEngine : IAsyncDisposable
     public async Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(position, TimeSpan.Zero);
-        using var _ = await EnterAsync(cancellationToken);
+        using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
         RequireOpen();
 
         var loaded = _loaded!;
@@ -625,7 +625,7 @@ public sealed class AudioEngine : IAsyncDisposable
         if (loaded.Length is { } length)
             frame = Math.Min(frame, length);
 
-        await SeekCoreAsync(frame);
+        await SeekCoreAsync(frame).ConfigureAwait(false);
         if (_state == AudioEngineState.Ended)
             SetState(AudioEngineState.Paused);
     }
@@ -633,9 +633,9 @@ public sealed class AudioEngine : IAsyncDisposable
     /// <summary>Fades out, releases the source and stops the device. Does nothing when already closed.</summary>
     public async Task CloseAsync(CancellationToken cancellationToken = default)
     {
-        using var _ = await EnterAsync(cancellationToken);
+        using var _ = await EnterAsync(cancellationToken).ConfigureAwait(false);
         if (_state != AudioEngineState.Closed)
-            await CloseCoreAsync();
+            await CloseCoreAsync().ConfigureAwait(false);
     }
 
     /// <summary>
@@ -644,7 +644,7 @@ public sealed class AudioEngine : IAsyncDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        await _commands.WaitAsync();
+        await _commands.WaitAsync().ConfigureAwait(false);
         if (_disposed)
         {
             _commands.Release();
@@ -655,7 +655,7 @@ public sealed class AudioEngine : IAsyncDisposable
         try
         {
             if (_state != AudioEngineState.Closed)
-                await CloseCoreAsync();
+                await CloseCoreAsync().ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -666,8 +666,8 @@ public sealed class AudioEngine : IAsyncDisposable
             _commands.Release();
         }
 
-        await _stopMonitor.CancelAsync();
-        await _monitor;
+        await _stopMonitor.CancelAsync().ConfigureAwait(false);
+        await _monitor.ConfigureAwait(false);
 
         // The order matters. The device's callback runs the pipeline, so the pipeline (and the processors in it) goes
         // only after the device has returned from disposing: no callback runs then. If it cannot say it has stopped,
@@ -689,7 +689,7 @@ public sealed class AudioEngine : IAsyncDisposable
         Release(_output, ref failures);
 
         _events.Writer.Complete();
-        await _eventLoop;
+        await _eventLoop.ConfigureAwait(false);
         _stopMonitor.Dispose();
 
         if (failures is not null)
@@ -715,7 +715,7 @@ public sealed class AudioEngine : IAsyncDisposable
     private async Task<Releaser> EnterAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        await _commands.WaitAsync(cancellationToken);
+        await _commands.WaitAsync(cancellationToken).ConfigureAwait(false);
         if (_disposed)
         {
             _commands.Release();
@@ -749,7 +749,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
         try
         {
-            await _worker.SeekAsync(generation, frame, _loaded!.Track);
+            await _worker.SeekAsync(generation, frame, _loaded!.Track).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -768,10 +768,10 @@ public sealed class AudioEngine : IAsyncDisposable
         if (_deviceRunning)
         {
             NextGeneration();
-            await WaitForSilenceAsync();
+            await WaitForSilenceAsync().ConfigureAwait(false);
         }
 
-        await _worker.CloseAsync();
+        await _worker.CloseAsync().ConfigureAwait(false);
         _loaded = null;
         ForgetNext();
         Volatile.Write(ref _startFrame, 0);
@@ -818,7 +818,7 @@ public sealed class AudioEngine : IAsyncDisposable
         var generation = NextGeneration();
         try
         {
-            await _worker.StartNextAsync(generation);
+            await _worker.StartNextAsync(generation).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -835,7 +835,7 @@ public sealed class AudioEngine : IAsyncDisposable
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         while (!_renderer.IsSilent && stopwatch.Elapsed < FadeOutWait)
-            await Task.Delay(1);
+            await Task.Delay(1).ConfigureAwait(false);
     }
 
     // For a device that may be on its way out: failing to stop or start it is not news.
@@ -1020,7 +1020,7 @@ public sealed class AudioEngine : IAsyncDisposable
         using var timer = new PeriodicTimer(MonitorInterval);
         try
         {
-            while (await timer.WaitForNextTickAsync(_stopMonitor.Token))
+            while (await timer.WaitForNextTickAsync(_stopMonitor.Token).ConfigureAwait(false))
             {
                 // A command in progress is looking after things itself; try again next time.
                 if (!_commands.Wait(0))
@@ -1028,7 +1028,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
                 try
                 {
-                    await TickAsync();
+                    await TickAsync().ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
@@ -1085,7 +1085,7 @@ public sealed class AudioEngine : IAsyncDisposable
         {
             if (_queued != 0 && _worker.HasNext)
             {
-                await StartNextAsync();
+                await StartNextAsync().ConfigureAwait(false);
                 return;
             }
 
@@ -1109,7 +1109,7 @@ public sealed class AudioEngine : IAsyncDisposable
 
     private async Task RunEventsAsync()
     {
-        await foreach (var raise in _events.Reader.ReadAllAsync())
+        await foreach (var raise in _events.Reader.ReadAllAsync().ConfigureAwait(false))
         {
             // Dropped once disposal has begun: a handler that then called the engine would only be thrown at.
             if (_disposed)

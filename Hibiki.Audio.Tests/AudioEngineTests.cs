@@ -681,6 +681,56 @@ public sealed class AudioEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_thread_that_runs_nothing_while_it_waits_can_block_on_every_command()
+    {
+        // Its own engine: one stuck in a command cannot be disposed, and the shared one is.
+        var engine = new AudioEngineBuilder().UseOutput(new VirtualOutputBackend()).Build();
+        var step = "starting";
+        var done = new TaskCompletionSource();
+        new Thread(() =>
+        {
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new NeverRuns());
+                Block("open", engine.OpenAsync(Tone()));
+                Block("set next", engine.SetNextAsync(Tone()));
+                Block("play", engine.PlayAsync());
+                Block("set device", engine.SetDeviceAsync("other"));
+                Block("seek", engine.SeekAsync(TimeSpan.FromSeconds(1)));
+                Block("pause", engine.PauseAsync());
+                Block("stop", engine.StopAsync());
+                Block("play again", engine.PlayAsync());
+                Block("close", engine.CloseAsync());
+                Block("open again", engine.OpenAsync(Tone()));
+                Block("dispose", engine.DisposeAsync().AsTask());
+                done.SetResult();
+            }
+            catch (Exception exception)
+            {
+                done.SetException(exception);
+            }
+        }) { IsBackground = true }.Start();
+
+        var finished = await Task.WhenAny(done.Task, Task.Delay(Timeout, TestContext.Current.CancellationToken));
+        Assert.True(finished == done.Task, $"Stuck in: {step}.");
+        await done.Task;
+
+        void Block(string name, Task command)
+        {
+            step = name;
+            command.GetAwaiter().GetResult();
+        }
+    }
+
+    // What a UI thread looks like to a continuation while that thread is blocked.
+    private sealed class NeverRuns : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+        }
+    }
+
+    [Fact]
     public async Task No_event_is_raised_once_disposal_has_begun()
     {
         using var entered = new ManualResetEventSlim();
