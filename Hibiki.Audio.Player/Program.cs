@@ -10,14 +10,22 @@ using Hibiki.Audio.Player;
 using Hibiki.Audio.Processors;
 using Hibiki.Audio.Stretch;
 
-const string Usage = "Usage: Hibiki.Audio.Player <audio file> [more files, played after it without gaps]";
+const string Usage = "Usage: Hibiki.Audio.Player [--crossfade <0-30 seconds>] <audio file> [more files, played after it]";
 const string Keys = """
     space  play / pause          left, right  back / forward 5 s     up, down  volume     [, ]  speed     k  keep pitch     , .  pitch shift
     1      low-pass on / off     2  echo on / off                    3         left side only on / off         4         EQ on / off         5  reverb on / off
     0      all effects off at once   s  stop   d  next output device h  these keys   q  quit
     """;
 
-if (args is not [var path, ..] || path is "-h" or "--help")
+var crossfade = TimeSpan.Zero; // zero: the files follow one another without gaps
+if (args is ["--crossfade", var seconds, ..]
+    && double.TryParse(seconds, CultureInfo.InvariantCulture, out var length) && length is >= 0 and <= 30)
+{
+    crossfade = TimeSpan.FromSeconds(length);
+    args = args[2..];
+}
+
+if (args is not [var path, ..] || path.StartsWith('-'))
 {
     Console.WriteLine(Usage);
     return args is ["-h" or "--help"] ? 0 : 1;
@@ -197,7 +205,7 @@ async Task QueueNext(AudioEngine engine)
     {
         try
         {
-            await engine.SetNextAsync(AudioSource.FromFile(next));
+            await engine.SetNextAsync(AudioSource.FromFile(next), crossfade);
             return;
         }
         catch (Exception exception) when (exception is IOException or AudioBackendException)
