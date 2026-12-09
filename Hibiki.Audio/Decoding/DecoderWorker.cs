@@ -10,11 +10,14 @@ internal readonly record struct OpenedSource(AudioSourceInfo Info, long? Length,
 /// <summary>A source being played or waiting to be, with the number its owner knows it by.</summary>
 internal sealed record DecoderTrack(long Id, IAudioDecoder Decoder, OpenedSource Opened, AudioSource Source)
 {
+    /// <summary>For a next track: how long it is to fade in over the end of the one before; 0 to follow it.</summary>
+    public long FadeFrames { get; init; }
+
     /// <summary>The gain the last frame read was given, which a change of the source's ramps from.</summary>
     public float Gain { get; set; } = Source.Gain;
 
-    public static DecoderTrack Create(long id, IAudioDecoder decoder, AudioSource source) =>
-        new(id, decoder, new OpenedSource(decoder.Info, decoder.Length, decoder.CanSeek), source);
+    public static DecoderTrack Create(long id, IAudioDecoder decoder, AudioSource source, long fadeFrames = 0) =>
+        new(id, decoder, new OpenedSource(decoder.Info, decoder.Length, decoder.CanSeek), source) { FadeFrames = fadeFrames };
 }
 
 /// <summary>
@@ -31,8 +34,9 @@ internal sealed record DecoderTrack(long Id, IAudioDecoder Decoder, OpenedSource
 /// taken up. A read that blocks on I/O keeps the worker from seeing new requests; so does disposing.
 /// </para>
 /// <para>
-/// With a next track given to <see cref="SetNextAsync"/>, its audio is written straight after the current one's. The
-/// track that was current is kept open until the renderer has got past it, so that it can still be sought in.
+/// With a next track given to <see cref="SetNextAsync"/>, its audio is written straight after the current one's, or,
+/// cross-fading, mixed with the end of it. Either way the renderer is told where the next one begins, and the track
+/// that was current is kept open until the renderer has got there, so that it can still be sought in.
 /// </para>
 /// </remarks>
 internal sealed class DecoderWorker : IDisposable
@@ -70,6 +74,7 @@ internal sealed class DecoderWorker : IDisposable
     private readonly Action<long, Exception> _failed;
     private readonly Action<long, Exception>? _nextFailed;
     private readonly float[] _buffer;
+    private readonly float[] _outgoing; // of the track being faded out
     private readonly ManualResetEventSlim _wake = new(false);
     private readonly Thread _thread;
     private readonly object _gate = new();
@@ -79,9 +84,12 @@ internal sealed class DecoderWorker : IDisposable
     // The worker thread's, except where read through a Volatile.
     private DecoderTrack? _current; // the one being decoded
     private DecoderTrack? _next; // to follow it
-    private DecoderTrack? _previous; // decoded to its end, but still being heard: _current follows on from it
+    private DecoderTrack? _previous; // _current follows on from it, but it is still being heard, or faded out
     private long _boundary; // the ring position where _current begins, while there is a _previous
     private long _boundaryFrame; // and the frame of _previous that it begins at
+    private bool _overlapped; // _current began over the end of _previous, which therefore had not finished
+    private long _fadeLength; // of the cross-fade being decoded; 0 when none is
+    private long _faded; // how much of it is decoded
     private bool _dropCurrent; // _current follows on too late to be taken back, but is no longer wanted again
     private bool _finished; // _current has given its last frame
     private long _generation;
@@ -118,6 +126,7 @@ internal sealed class DecoderWorker : IDisposable
         _failed = failed;
         _nextFailed = nextFailed;
         _buffer = new float[ChunkFrames * format.Channels];
+        _outgoing = new float[_buffer.Length];
         _thread = new Thread(Run) { IsBackground = true, Name = "Hibiki decoder" };
         _thread.Start();
     }
@@ -254,7 +263,7 @@ internal sealed class DecoderWorker : IDisposable
     /// <summary>Lets go of the previous track once the renderer has got past it.</summary>
     private void Settle()
     {
-        if (_previous is null)
+        if (_previous is null || _fadeLength > 0)
             return;
 
         var (generation, _, track) = _renderer.TrackPosition;
@@ -368,10 +377,16 @@ internal sealed class DecoderWorker : IDisposable
                 Discard(_current);
                 _current = _previous;
                 _previous = null;
-                _finished = true;
+                _fadeLength = 0;
                 Volatile.Write(ref _decodedTrack, _current.Id);
                 Volatile.Write(ref _decodedFrame, _boundaryFrame);
-                Resume();
+
+                // One that was being faded over had not finished: it goes on from where the fade began.
+                _finished = !_overlapped;
+                if (_overlapped)
+                    Rewind(_current, _boundaryFrame);
+                else
+                    Resume();
             }
             else
             {
@@ -394,6 +409,20 @@ internal sealed class DecoderWorker : IDisposable
         }
     }
 
+    private void Rewind(DecoderTrack track, long frame)
+    {
+        try
+        {
+            track.Decoder.Seek(frame);
+            Resume();
+        }
+        catch (Exception exception)
+        {
+            _reading = false;
+            _failed(_generation, exception);
+        }
+    }
+
     // Has Decode look again at what follows the finished track.
     private void Resume()
     {
@@ -407,6 +436,7 @@ internal sealed class DecoderWorker : IDisposable
         var following = _current!;
         _current = _previous;
         _previous = null;
+        _fadeLength = 0;
 
         if (_dropCurrent || _next is not null)
         {
@@ -443,21 +473,35 @@ internal sealed class DecoderWorker : IDisposable
         {
             if (!_finished)
             {
-                var read = Read(_current!, wanted);
+                var (until, overlap) = FadeAhead();
+                if (overlap > 0)
+                {
+                    if (until == 0)
+                    {
+                        FollowOn(wanted, overlap);
+                        return true;
+                    }
+
+                    wanted = (int)Math.Min(wanted, until);
+                }
+
+                var read = Read(_current!, _buffer.AsSpan(0, wanted * _format.Channels));
                 if (read > 0)
                 {
+                    CrossFade(read);
                     Write(read);
                     return true;
                 }
 
                 _finished = true;
+                _fadeLength = 0;
             }
 
             // Only one track at a time can be on its way: a next one that has to wait ends the audio instead, and
             // is started afresh.
             if (_next is not null && _previous is null)
             {
-                FollowOn(wanted);
+                FollowOn(wanted, overlap: 0);
                 return true;
             }
 
@@ -472,7 +516,58 @@ internal sealed class DecoderWorker : IDisposable
         return true;
     }
 
-    private void FollowOn(int wanted)
+    // How many frames of the current track are left before the next is to start over its end, and how long the two are
+    // to overlap; an overlap of 0 when they are not to. Never more than half of either, so that each is heard alone.
+    private (long Until, long Overlap) FadeAhead()
+    {
+        if (_next is not { FadeFrames: > 0 } next || _previous is not null
+            || _current!.Opened is not { CanSeek: true, Length: { } length })
+        {
+            return default;
+        }
+
+        var overlap = Math.Min(next.FadeFrames, Math.Min(length, next.Opened.Length ?? long.MaxValue) / 2);
+        overlap = Math.Clamp(length - _decodedFrame, 0, overlap); // asked for late: over what is left
+        return (length - overlap - _decodedFrame, overlap);
+    }
+
+    // Brings what _buffer holds of the track that followed on in, and mixes the end of the one before it out over it.
+    // Equal power, so that the loudness holds through the change.
+    private void CrossFade(int frames)
+    {
+        if (_fadeLength == 0)
+            return;
+
+        var channels = _format.Channels;
+        var count = (int)Math.Min(frames, _fadeLength - _faded);
+        var outgoing = _outgoing.AsSpan(0, count * channels);
+        var read = 0;
+        try
+        {
+            int got;
+            while (read < count && (got = Read(_previous!, outgoing[(read * channels)..])) > 0)
+                read += got;
+        }
+        catch (Exception)
+        {
+            // The one on its way out is not worth stopping for.
+        }
+
+        outgoing[(read * channels)..].Clear(); // it ended sooner than its length said
+
+        for (var frame = 0; frame < count; frame++)
+        {
+            var (rise, fall) = Math.SinCos((double)(_faded + frame) / _fadeLength * (Math.PI / 2));
+            for (var i = frame * channels; i < (frame + 1) * channels; i++)
+                _buffer[i] = (float)(_buffer[i] * rise + outgoing[i] * fall);
+        }
+
+        _faded += count;
+        if (_faded == _fadeLength)
+            _fadeLength = 0;
+    }
+
+    private void FollowOn(int wanted, long overlap)
     {
         var next = _next!;
         Next = null;
@@ -480,7 +575,7 @@ internal sealed class DecoderWorker : IDisposable
         int read;
         try
         {
-            read = Read(next, wanted);
+            read = Read(next, _buffer.AsSpan(0, wanted * _format.Channels));
             if (read == 0)
                 throw new IOException("The next source holds no audio.");
         }
@@ -488,11 +583,13 @@ internal sealed class DecoderWorker : IDisposable
         {
             Discard(next);
             _nextFailed?.Invoke(next.Id, exception);
-            End();
+            if (overlap == 0)
+                End(); // one that was only to be faded over plays on
+
             return;
         }
 
-        // _decodedFrame is the finished track's length, as far as the audio goes.
+        // Where the next begins: for a finished track, its length as far as the audio goes.
         _boundary = _ring.WritePosition;
         _boundaryFrame = _decodedFrame;
         _renderer.PublishBoundary(_generation, _boundaryFrame, next.Id);
@@ -500,8 +597,12 @@ internal sealed class DecoderWorker : IDisposable
         _current = next;
         _dropCurrent = false;
         _finished = false;
+        _overlapped = overlap > 0;
+        _fadeLength = overlap;
+        _faded = 0;
         Volatile.Write(ref _decodedTrack, next.Id);
         Volatile.Write(ref _decodedFrame, 0);
+        CrossFade(read);
         Write(read);
     }
 
@@ -512,9 +613,9 @@ internal sealed class DecoderWorker : IDisposable
         Volatile.Write(ref _reachedEnd, true);
     }
 
-    private int Read(DecoderTrack track, int wanted)
+    private int Read(DecoderTrack track, Span<float> samples)
     {
-        var samples = _buffer.AsSpan(0, wanted * _format.Channels);
+        var wanted = samples.Length / _format.Channels;
         var read = track.Decoder.Read(samples);
         if (read < 0 || read > wanted)
             throw new InvalidOperationException($"The decoder returned {read} frames for a request of {wanted}.");
@@ -554,6 +655,7 @@ internal sealed class DecoderWorker : IDisposable
     {
         Discard(_previous);
         _previous = null;
+        _fadeLength = 0;
     }
 
     private void DisposeAll()

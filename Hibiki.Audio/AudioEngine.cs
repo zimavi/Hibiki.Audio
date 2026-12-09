@@ -35,7 +35,9 @@ public sealed class AudioStateChangedEventArgs(AudioEngineState previous, AudioE
 
 public sealed class AudioAdvancedEventArgs(AudioSource source) : EventArgs
 {
-    /// <summary>The source now playing: the instance given to <see cref="AudioEngine.SetNextAsync"/>.</summary>
+    /// <summary>
+    /// The source now playing: the instance given to <see cref="AudioEngine.SetNextAsync(AudioSource?, CancellationToken)"/>.
+    /// </summary>
     public AudioSource Source { get; } = source;
 }
 
@@ -49,8 +51,8 @@ public sealed class AudioErrorEventArgs(Exception exception) : EventArgs
 /// safety stage in the output device's callback. Build one with <see cref="AudioEngineBuilder"/>.
 /// </summary>
 /// <remarks>
-/// Commands run one at a time, in the order they are called, except that <see cref="SetNextAsync"/> lets others run
-/// while it opens its source. An invalid command (playing with nothing open, anything
+/// Commands run one at a time, in the order they are called, except that
+/// <see cref="SetNextAsync(AudioSource?, CancellationToken)"/> lets others run while it opens its source. An invalid command (playing with nothing open, anything
 /// but open or close when faulted) throws <see cref="InvalidOperationException"/>; asking for what already is, such as
 /// playing while playing, does nothing. Events are raised one after another on a thread of the engine's own, so a
 /// handler may call the engine; a handler that throws is ignored. The output device runs only while something is, or
@@ -160,8 +162,9 @@ public sealed class AudioEngine : IAsyncDisposable
     public event EventHandler<AudioStateChangedEventArgs>? StateChanged;
 
     /// <summary>
-    /// Playback has gone on from one source to the one given to <see cref="SetNextAsync"/>: <see cref="SourceInfo"/>,
-    /// <see cref="Duration"/> and <see cref="Position"/> are now that one's. There is no <see cref="Ended"/> in between.
+    /// Playback has gone on from one source to the one given to
+    /// <see cref="SetNextAsync(AudioSource?, CancellationToken)"/>: <see cref="SourceInfo"/>, <see cref="Duration"/> and
+    /// <see cref="Position"/> are now that one's. There is no <see cref="Ended"/> in between.
     /// </summary>
     public event EventHandler<AudioAdvancedEventArgs>? Advanced;
 
@@ -505,12 +508,36 @@ public sealed class AudioEngine : IAsyncDisposable
     /// </remarks>
     /// <exception cref="InvalidOperationException">Nothing is open, or the engine is faulted.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled, or the call was overtaken.</exception>
-    public async Task SetNextAsync(AudioSource? source, CancellationToken cancellationToken = default)
+    public Task SetNextAsync(AudioSource? source, CancellationToken cancellationToken = default) =>
+        SetNextAsync(source, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="SetNextAsync(AudioSource?, CancellationToken)"/>, with the next source fading in over the end of
+    /// the current one for <paramref name="crossfade"/>, at equal power. <see cref="Advanced"/> is raised, and
+    /// <see cref="Position"/> and <see cref="Duration"/> turn to the next source, as the fade begins.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The fade is never longer than half of either source. It needs the current source to say its length and to be
+    /// seekable; otherwise the next one follows without a gap, as it does with zero. The engine decodes ahead by the
+    /// ring (<see cref="AudioEngineBuilder.WithRing"/>), so call this earlier than that before the fade is due: later
+    /// the fade is shorter, or there is none.
+    /// </para>
+    /// <para>
+    /// The fade is counted in source time, so it passes faster at a higher <see cref="Speed"/>. A seek once the next
+    /// source has been taken up goes to that one and drops the rest of the old.
+    /// </para>
+    /// </remarks>
+    /// <param name="crossfade">From zero up to 30 seconds.</param>
+    public async Task SetNextAsync(AudioSource? source, TimeSpan crossfade, CancellationToken cancellationToken = default)
     {
         IAudioDecoder? decoder = null;
         var handedOver = false;
         try
         {
+            ArgumentOutOfRangeException.ThrowIfLessThan(crossfade, TimeSpan.Zero);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(crossfade, TimeSpan.FromSeconds(30));
+
             long request;
             using (await EnterAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -534,7 +561,7 @@ public sealed class AudioEngine : IAsyncDisposable
                 throw new OperationCanceledException("Another command overtook this one.");
 
             cancellationToken.ThrowIfCancellationRequested();
-            var next = DecoderTrack.Create(++_tracks, decoder, source);
+            var next = DecoderTrack.Create(++_tracks, decoder, source, (long)Math.Round(crossfade.TotalSeconds * _format.SampleRate));
             _following[next.Id] = new Loaded(next.Opened.Info, next.Opened.Length, next.Opened.CanSeek, next.Id, source);
             await _worker.SetNextAsync(next).ConfigureAwait(false);
             handedOver = true; // the worker's now, stream and all

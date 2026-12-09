@@ -69,7 +69,7 @@ public sealed class AudioSource
     /// A readable stream, seekable or not (a source that cannot seek cannot be sought in), read from where it is now.
     /// It is read on threads of the engine's own, not the one that opened it. Unless <paramref name="leaveOpen"/>,
     /// the engine disposes it when done with it, and also when <see cref="AudioEngine.OpenAsync"/> or
-    /// <see cref="AudioEngine.SetNextAsync"/> fails.
+    /// <see cref="AudioEngine.SetNextAsync(AudioSource?, CancellationToken)"/> fails.
     /// </summary>
     public static AudioSource FromStream(Stream stream, bool leaveOpen = false)
     {
@@ -83,7 +83,7 @@ public sealed class AudioSource
     /// <summary>
     /// Your own decoder. <paramref name="createDecoder"/> gets the engine's format and returns a decoder that delivers
     /// exactly that format; the engine disposes it. It is called each time the source is opened, on the engine's
-    /// decoder thread, or for <see cref="AudioEngine.SetNextAsync"/> on a thread pool thread.
+    /// decoder thread, or for <see cref="AudioEngine.SetNextAsync(AudioSource?, CancellationToken)"/> on a thread pool thread.
     /// </summary>
     public static AudioSource FromDecoder(Func<AudioFormat, IAudioDecoder> createDecoder)
     {

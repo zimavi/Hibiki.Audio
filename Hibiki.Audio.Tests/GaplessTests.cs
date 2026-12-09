@@ -376,6 +376,178 @@ public sealed class GaplessTests : IAsyncLifetime
         Assert.True(_engine.Position <= rendered);
     }
 
+    private static TimeSpan Frames(long frames) => TimeSpan.FromSeconds((double)frames / Rate);
+
+    /// <summary>
+    /// The first part, from 0, fading at equal power into the second, which starts at the sine's frame
+    /// <paramref name="from"/>, over the first's last <paramref name="overlap"/> frames.
+    /// </summary>
+    private static Func<long, float> Faded(long first, long from, long overlap, float firstGain = 1, float secondGain = 1) =>
+        frame =>
+        {
+            var into = frame - (first - overlap);
+            var old = frame < first ? ToneDecoder.Sample(frame, Frequency, Rate) * firstGain : 0;
+            if (into < 0)
+                return old;
+
+            var next = ToneDecoder.Sample(from + into, Frequency, Rate) * secondGain;
+            if (into >= overlap)
+                return next;
+
+            var (rise, fall) = Math.SinCos((double)into / overlap * (Math.PI / 2));
+            return (float)(next * rise + old * fall);
+        };
+
+    // The first source is longer than the ring, so that the next is set before its fade is due.
+    [Theory]
+    [InlineData(40_000, 20_000, 4800, 4800)]
+    [InlineData(100_000, 60_000, 24_000, 24_000)] // longer than the ring
+    [InlineData(40_000, 6000, 4800, 3000)] // no more than half of the shorter one
+    public async Task The_next_source_fades_in_over_the_end(int first, int second, int asked, int overlap)
+    {
+        var outgoing = Part(0, first);
+        var incoming = Part(200_000, second);
+        outgoing.Gain = 0.5f;
+        incoming.Gain = 0.8f;
+
+        await _engine.OpenAsync(outgoing, Token);
+        await _engine.SetNextAsync(incoming, Frames(asked), Token);
+        await _engine.PlayAsync(Token);
+        await Ends();
+
+        AssertOutput(0, first - overlap + second, Faded(first, 200_000, overlap, 0.5f, 0.8f));
+        Assert.Equal("Advanced, Ended", Events());
+        Assert.Same(incoming, Assert.Single(AdvancedTo()));
+        Assert.Equal(Frames(second), _engine.RenderedPosition); // counted from where the fade began
+        Assert.Empty(Errors());
+    }
+
+    [Fact]
+    public async Task One_fade_after_another_can_be_set_from_the_event()
+    {
+        var third = Part(400_000, 100_000);
+        _engine.Advanced += (_, e) =>
+        {
+            if (!ReferenceEquals(e.Source, third))
+                _ = _engine.SetNextAsync(third, Frames(4800), Token);
+        };
+
+        await _engine.OpenAsync(Part(0, 100_000), Token);
+        await _engine.SetNextAsync(Part(200_000, 100_000), Frames(4800), Token);
+        await _engine.PlayAsync(Token);
+        await Ends();
+
+        // The second begins at 95200 and the third at 95200 more.
+        var firstTwo = Faded(100_000, 200_000, 4800);
+        AssertOutput(0, 290_400, frame => frame < 190_400
+            ? firstTwo(frame)
+            : frame < 195_200
+                ? SecondIntoThird(frame - 95_200)
+                : ToneDecoder.Sample(400_000 + frame - 190_400, Frequency, Rate));
+        Assert.Equal("Advanced, Advanced, Ended", Events());
+        Assert.Empty(Errors());
+
+        // Frames of the second source here, its last 4800 under the third's first.
+        float SecondIntoThird(long frame)
+        {
+            var (rise, fall) = Math.SinCos((double)(frame - 95_200) / 4800 * (Math.PI / 2));
+            return (float)(ToneDecoder.Sample(400_000 + frame - 95_200, Frequency, Rate) * rise
+                + ToneDecoder.Sample(200_000 + frame, Frequency, Rate) * fall);
+        }
+    }
+
+    [Fact]
+    public async Task A_fade_asked_for_late_is_over_what_is_left()
+    {
+        await _engine.OpenAsync(Part(0, 40_000), Token);
+        await Eventually(() => Decoders()[0].Frame > 20_000, "decoding to pass where the fade would start");
+        await Task.Delay(50, Token); // until the ring is full
+        var left = 40_000 - (int)Math.Round(_engine.DecodedPosition.TotalSeconds * Rate);
+        Assert.InRange(left, 1, 19_999);
+
+        await _engine.SetNextAsync(Part(200_000, 40_000), Frames(20_000), Token);
+        await _engine.PlayAsync(Token);
+        await Ends();
+
+        AssertOutput(0, 80_000 - left, Faded(40_000, 200_000, left));
+    }
+
+    // 60000 frames with 20000 of the next fading in over the last 4800, decoded from 45000 on and not yet played.
+    private async Task FadeDecodedAndWaiting()
+    {
+        await _engine.OpenAsync(Part(0, 60_000), Token);
+        await _engine.SetNextAsync(Part(200_000, 20_000), Frames(4800), Token);
+        await _engine.SeekAsync(Frames(45_000), Token);
+        await Eventually(() => Decoders()[1].Frame >= 4800, "the fade to be decoded");
+    }
+
+    [Fact]
+    public async Task A_source_taken_back_after_its_fade_was_decoded_leaves_the_current_one_whole()
+    {
+        await FadeDecodedAndWaiting();
+        await _engine.SetNextAsync(null, Token);
+
+        await _engine.PlayAsync(Token);
+        await Ends();
+
+        AssertUnbroken(45_000, 60_000);
+        Assert.Equal("Ended", Events());
+        Assert.True(Decoders()[1].Disposed);
+    }
+
+    [Fact]
+    public async Task Seeking_before_the_fade_is_heard_fades_again_from_there()
+    {
+        await FadeDecodedAndWaiting();
+
+        await _engine.SeekAsync(Frames(41_000), Token);
+        await _engine.PlayAsync(Token);
+        await Ends();
+
+        AssertOutput(41_000, 75_200, Faded(60_000, 200_000, 4800));
+        Assert.Equal("Advanced, Ended", Events());
+    }
+
+    [Fact]
+    public async Task Seeking_during_the_fade_goes_to_the_new_source_and_lets_the_old_one_go()
+    {
+        await _engine.OpenAsync(Part(0, 200_000), Token);
+        await _engine.SetNextAsync(Part(0, 300_000), Frames(96_000), Token);
+        await _engine.PlayAsync(Token);
+        await Eventually(() => Events() == "Advanced", "the fade to begin");
+
+        await _engine.SeekAsync(Frames(150_000), Token);
+
+        Assert.Equal(Frames(300_000), _engine.Duration);
+        await Eventually(() => Decoders()[0].Disposed, "the old source to be let go");
+        await Ends();
+        Assert.Equal("Advanced, Ended", Events());
+        Assert.Equal(Frames(300_000), _engine.RenderedPosition);
+        Assert.Empty(Errors());
+    }
+
+    [Fact]
+    public async Task A_source_that_cannot_seek_is_followed_without_a_fade()
+    {
+        await _engine.OpenAsync(Part(0, 40_000, canSeek: false), Token);
+        await _engine.SetNextAsync(Part(40_000, 6000), Frames(2000), Token);
+        await _engine.PlayAsync(Token);
+        await Ends();
+
+        AssertUnbroken(0, 46_000);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(31)]
+    public async Task A_fade_outside_the_range_is_refused(int seconds)
+    {
+        await _engine.OpenAsync(Part(0, 4000), Token);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => _engine.SetNextAsync(Part(0, 4000), TimeSpan.FromSeconds(seconds), Token));
+    }
+
     [Fact]
     public async Task Changing_and_seeking_all_the_while_never_goes_wrong()
     {
@@ -397,7 +569,8 @@ public sealed class GaplessTests : IAsyncLifetime
                     await _engine.PlayAsync(Token);
                     break;
                 default:
-                    await _engine.SetNextAsync(Part(0, random.Next(1, 30_000)), Token);
+                    var fade = Frames(random.Next(3) * 4000); // none, short or long
+                    await _engine.SetNextAsync(Part(0, random.Next(1, 30_000)), fade, Token);
                     break;
             }
 

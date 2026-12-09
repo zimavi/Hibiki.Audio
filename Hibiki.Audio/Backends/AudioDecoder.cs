@@ -12,7 +12,7 @@ public sealed record AudioSourceInfo(string Codec, int SampleRate, int Channels,
 /// An open source that delivers interleaved Float32 frames in the engine's format (sample rate and channels): the
 /// decoder converts, since the core does not. No two members are ever called at once, but not always from the same
 /// thread: reading and seeking happen on the engine's decoder thread, while a decoder for
-/// <see cref="AudioEngine.SetNextAsync"/> is created, and describes itself, on another.
+/// <see cref="AudioEngine.SetNextAsync(AudioSource?, CancellationToken)"/> is created, and describes itself, on another.
 /// </summary>
 /// <remarks>
 /// A decoder that can recover from damage (skip a bad packet) does so itself. Throwing means the source is beyond
@@ -48,7 +48,7 @@ public interface IAudioDecoderBackend
     /// Opens a file or stream source (a custom source brings its own decoder and does not come here). A stream is read
     /// from where it is, and the decoder disposes it with itself unless the source was made with leaveOpen. If this
     /// throws, the stream is not the decoder's: the engine disposes it. May be called while an earlier decoder from
-    /// this backend is being read on another thread (<see cref="AudioEngine.SetNextAsync"/>).
+    /// this backend is being read on another thread (<see cref="AudioEngine.SetNextAsync(AudioSource?, CancellationToken)"/>).
     /// </summary>
     /// <param name="format">What <see cref="IAudioDecoder.Read"/> must deliver.</param>
     /// <exception cref="AudioBackendException">The backend itself is not usable, for instance its native library is missing.</exception>
