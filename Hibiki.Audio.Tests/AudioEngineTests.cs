@@ -681,6 +681,18 @@ public sealed class AudioEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_device_format_is_the_open_devices_own_not_the_engines()
+    {
+        Assert.Equal(_engine.Format, _engine.DeviceFormat);
+        _backend.RunsAt = new AudioFormat(96000, 6);
+
+        await _engine.SetDeviceAsync("headphones", TestContext.Current.CancellationToken);
+
+        Assert.Equal(new AudioFormat(96000, 6), _engine.DeviceFormat);
+        Assert.Equal(new AudioFormat(48000, 2), _engine.Format);
+    }
+
+    [Fact]
     public async Task A_thread_that_runs_nothing_while_it_waits_can_block_on_every_command()
     {
         // Its own engine: one stuck in a command cannot be disposed, and the shared one is.

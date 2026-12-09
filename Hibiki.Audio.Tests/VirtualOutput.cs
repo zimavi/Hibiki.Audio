@@ -17,6 +17,9 @@ internal sealed class VirtualOutputBackend : IAudioOutputBackend
 
     public bool FailOpen { get; set; }
 
+    /// <summary>What devices opened from now on run at; the format asked for when null.</summary>
+    public AudioFormat? RunsAt { get; set; }
+
     /// <summary>An id that opens but will not start.</summary>
     public string? Unstartable { get; set; }
 
@@ -31,6 +34,7 @@ internal sealed class VirtualOutputBackend : IAudioOutputBackend
         return Device = new VirtualOutputDevice(format, periodFrames, renderer)
         {
             Name = deviceId ?? "Virtual",
+            DeviceFormat = RunsAt ?? format,
             FailStart = deviceId is not null && deviceId == Unstartable,
         };
     }
@@ -77,7 +81,7 @@ internal sealed class VirtualOutputDevice(AudioFormat format, int periodFrames, 
 
     public string Name { get; init; } = "Virtual";
 
-    public AudioFormat DeviceFormat => format;
+    public AudioFormat DeviceFormat { get; init; }
 
     public int PeriodFrames => periodFrames;
 

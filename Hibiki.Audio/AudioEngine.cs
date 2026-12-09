@@ -362,6 +362,20 @@ public sealed class AudioEngine : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// What the output device itself runs at, which the audio system converts <see cref="Format"/> to. Null when no
+    /// device could be opened. Like <see cref="CurrentDevice"/>, read it on <see cref="DeviceChanged"/>.
+    /// </summary>
+    public AudioFormat? DeviceFormat
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            lock (_deviceGate)
+                return _device?.DeviceFormat;
+        }
+    }
+
     /// <summary>The output devices connected now.</summary>
     public IReadOnlyList<AudioDeviceInfo> GetDevices()
     {

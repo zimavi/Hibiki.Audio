@@ -17,6 +17,7 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
     private bool _disposed;
     private Exception? _renderFailure;
     private readonly string _openedAs;
+    private readonly AudioFormat _openedFormat;
 
     public MiniaudioOutputDevice(ContextHandle context, string? deviceId, AudioFormat format, int periodFrames, int periods, IAudioRenderer renderer)
     {
@@ -52,10 +53,10 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
             NativeMethods.GetDeviceInfo(_device, out var info);
             AudioSystem = MiniaudioOutputBackend.Text(info.Backend, 32);
             _openedAs = MiniaudioOutputBackend.Text(info.Name, NativeMethods.NameCapacity);
-            DeviceFormat = new AudioFormat((int)info.SampleRate, (int)info.Channels);
+            _openedFormat = new AudioFormat((int)info.SampleRate, (int)info.Channels);
             PeriodFrames = (int)info.PeriodFrames;
             Periods = (int)info.Periods;
-            LatencyFrames = (int)Math.Min(int.MaxValue, (long)Periods * PeriodFrames * format.SampleRate / Math.Max(1, DeviceFormat.SampleRate));
+            LatencyFrames = (int)Math.Min(int.MaxValue, (long)Periods * PeriodFrames * format.SampleRate / Math.Max(1, _openedFormat.SampleRate));
         }
         catch
         {
@@ -79,7 +80,17 @@ internal sealed unsafe class MiniaudioOutputDevice : IAudioOutputDevice
         }
     }
 
-    public AudioFormat DeviceFormat { get; }
+    // Asked each time too: the device it was moved to may run at another rate.
+    public AudioFormat DeviceFormat
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return NativeMethods.GetDeviceInfo(_device, out var info) == 0
+                ? new AudioFormat((int)info.SampleRate, (int)info.Channels)
+                : _openedFormat;
+        }
+    }
 
     public int PeriodFrames { get; }
 
