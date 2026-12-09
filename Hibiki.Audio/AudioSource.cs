@@ -19,6 +19,7 @@ public sealed class AudioSource
 {
     private readonly Func<AudioFormat, IAudioDecoder>? _createDecoder;
     private int _streamTaken;
+    private volatile float _gain = 1;
 
     private AudioSource(AudioSourceKind kind, string? path, Stream? stream, bool leaveOpen, Func<AudioFormat, IAudioDecoder>? createDecoder)
     {
@@ -39,6 +40,23 @@ public sealed class AudioSource
 
     /// <summary>Whether the stream is left open when the decoder is disposed.</summary>
     public bool LeaveOpen { get; }
+
+    /// <summary>
+    /// A factor on this source's samples, for loudness normalisation: 1 leaves them alone, and above 1 the peaks are left
+    /// to the limiter. It is applied as the source is decoded, so each source keeps its own through a change to the next.
+    /// A change while it plays is heard once what is already buffered has played. May be set from any thread.
+    /// </summary>
+    public float Gain
+    {
+        get => _gain;
+        set
+        {
+            if (!float.IsFinite(value) || value < 0)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "Gain must be zero or more.");
+
+            _gain = value;
+        }
+    }
 
     /// <summary>A file on disk. Whether it exists and is audio shows when it is opened.</summary>
     public static AudioSource FromFile(string path)

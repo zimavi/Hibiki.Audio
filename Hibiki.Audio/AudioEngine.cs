@@ -534,7 +534,7 @@ public sealed class AudioEngine : IAsyncDisposable
                 throw new OperationCanceledException("Another command overtook this one.");
 
             cancellationToken.ThrowIfCancellationRequested();
-            var next = DecoderTrack.Create(++_tracks, decoder);
+            var next = DecoderTrack.Create(++_tracks, decoder, source);
             _following[next.Id] = new Loaded(next.Opened.Info, next.Opened.Length, next.Opened.CanSeek, next.Id, source);
             await _worker.SetNextAsync(next).ConfigureAwait(false);
             handedOver = true; // the worker's now, stream and all

@@ -98,7 +98,11 @@ public sealed class GaplessTests : IAsyncLifetime
     /// The output, from a few milliseconds in (past the fade), is the sine from its frame <paramref name="from"/> up to
     /// <paramref name="to"/>.
     /// </summary>
-    private void AssertUnbroken(long from, long to)
+    private void AssertUnbroken(long from, long to) =>
+        AssertOutput(from, to, frame => ToneDecoder.Sample(frame, Frequency, Rate));
+
+    /// <summary>The same for any signal: <paramref name="signal"/> says what each frame is.</summary>
+    private void AssertOutput(long from, long to, Func<long, float> signal)
     {
         var samples = _backend.Device!.Captured();
         var left = new float[samples.Length / 2];
@@ -108,7 +112,7 @@ public sealed class GaplessTests : IAsyncLifetime
         const int Skip = 600;
         var expected = new float[to - from];
         for (var i = 0; i < expected.Length; i++)
-            expected[i] = ToneDecoder.Sample(from + i, Frequency, Rate);
+            expected[i] = signal(from + i);
 
         var start = -1;
         for (var offset = 0; start < 0 && offset + expected.Length <= left.Length; offset++)
@@ -143,6 +147,24 @@ public sealed class GaplessTests : IAsyncLifetime
         Assert.Equal(TimeSpan.FromSeconds(6000.0 / Rate), _engine.Duration);
         Assert.Equal(_engine.Duration, _engine.Position);
         Assert.Empty(Errors());
+    }
+
+    [Fact]
+    public async Task Each_source_keeps_its_own_gain_through_the_change()
+    {
+        var first = Part(0, 4000);
+        var second = Part(4000, 6000);
+        first.Gain = 0.5f;
+        second.Gain = 1.5f;
+
+        await _engine.OpenAsync(first, Token);
+        await _engine.SetNextAsync(second, Token);
+        await _engine.PlayAsync(Token);
+        await Ends();
+
+        AssertOutput(0, 10_000, frame => ToneDecoder.Sample(frame, Frequency, Rate) * (frame < 4000 ? 0.5f : 1.5f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => first.Gain = -1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => first.Gain = float.NaN);
     }
 
     [Fact]

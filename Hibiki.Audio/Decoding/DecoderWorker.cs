@@ -8,10 +8,13 @@ namespace Hibiki.Audio.Decoding;
 internal readonly record struct OpenedSource(AudioSourceInfo Info, long? Length, bool CanSeek);
 
 /// <summary>A source being played or waiting to be, with the number its owner knows it by.</summary>
-internal sealed record DecoderTrack(long Id, IAudioDecoder Decoder, OpenedSource Opened)
+internal sealed record DecoderTrack(long Id, IAudioDecoder Decoder, OpenedSource Opened, AudioSource Source)
 {
-    public static DecoderTrack Create(long id, IAudioDecoder decoder) =>
-        new(id, decoder, new OpenedSource(decoder.Info, decoder.Length, decoder.CanSeek));
+    /// <summary>The gain the last frame read was given, which a change of the source's ramps from.</summary>
+    public float Gain { get; set; } = Source.Gain;
+
+    public static DecoderTrack Create(long id, IAudioDecoder decoder, AudioSource source) =>
+        new(id, decoder, new OpenedSource(decoder.Info, decoder.Length, decoder.CanSeek), source);
 }
 
 /// <summary>
@@ -282,7 +285,7 @@ internal sealed class DecoderWorker : IDisposable
                     try
                     {
                         request.CancellationToken.ThrowIfCancellationRequested(); // the decoder may not have looked
-                        _current = DecoderTrack.Create(request.Track, decoder);
+                        _current = DecoderTrack.Create(request.Track, decoder, request.Source);
                     }
                     catch
                     {
@@ -508,10 +511,33 @@ internal sealed class DecoderWorker : IDisposable
 
     private int Read(DecoderTrack track, int wanted)
     {
-        var read = track.Decoder.Read(_buffer.AsSpan(0, wanted * _format.Channels));
-        return read >= 0 && read <= wanted
-            ? read
-            : throw new InvalidOperationException($"The decoder returned {read} frames for a request of {wanted}.");
+        var samples = _buffer.AsSpan(0, wanted * _format.Channels);
+        var read = track.Decoder.Read(samples);
+        if (read < 0 || read > wanted)
+            throw new InvalidOperationException($"The decoder returned {read} frames for a request of {wanted}.");
+
+        ApplyGain(track, samples[..(read * _format.Channels)]);
+        return read;
+    }
+
+    // A change is spread over the chunk so that it does not click.
+    private void ApplyGain(DecoderTrack track, Span<float> samples)
+    {
+        var from = track.Gain;
+        var to = track.Source.Gain;
+        if ((from == 1 && to == 1) || samples.IsEmpty)
+            return;
+
+        var channels = _format.Channels;
+        var step = (to - from) / (samples.Length / channels);
+        for (var frame = 0; frame < samples.Length / channels; frame++)
+        {
+            var gain = from + step * (frame + 1);
+            foreach (ref var sample in samples.Slice(frame * channels, channels))
+                sample *= gain;
+        }
+
+        track.Gain = to;
     }
 
     // Only this thread writes and there was room for a whole chunk, so everything fits.
