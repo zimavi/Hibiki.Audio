@@ -69,6 +69,10 @@ internal sealed class SpyProcessor : IAudioProcessor
     public Action<float[], AudioProcessingContext>? OnWarmUp { get; init; }
     public Action? OnWarmUpReset { get; init; }
 
+    public int Latency { get; init; }
+
+    public int LatencyFrames => Latency;
+
     public void Prepare(AudioFormat format, int maximumBlockSize)
     {
         Prepared++;

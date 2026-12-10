@@ -1,4 +1,5 @@
 using Hibiki.Audio.Backends;
+using Hibiki.Audio.Pipeline;
 
 namespace Hibiki.Audio.Tests;
 
@@ -131,6 +132,23 @@ public sealed class AudioEngineTests : IAsyncLifetime
         Assert.InRange(frames.Count(s => s != 0), length - 600, length);
         Assert.InRange(frames.Max(), 0.49f, 0.51f);
         Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task A_processor_that_delays_the_sound_is_taken_off_the_position_that_is_reported()
+    {
+        await _engine.OpenAsync(Tone(), TestContext.Current.CancellationToken);
+        await _engine.PlayAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => _engine.Position > TimeSpan.FromMilliseconds(500), "playback to get going");
+        await _engine.PauseAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => !Device.Running, "the idle device to stop");
+        var before = _engine.Position;
+
+        var registration = _engine.Pipeline.Register(AudioPipelineStage.Character, new SpyProcessor { Latency = _engine.Format.SampleRate / 10 });
+
+        Assert.Equal(0.1, (before - _engine.Position).TotalSeconds, precision: 3);
+        registration.Dispose();
+        Assert.Equal(before, _engine.Position);
     }
 
     [Fact]
