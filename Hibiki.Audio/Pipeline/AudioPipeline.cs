@@ -179,6 +179,25 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
         }
     }
 
+    /// <summary>
+    /// What the processors that are registered and still called delay the sound by, in frames. Any thread, and no lock: it
+    /// reads the published chain. One that has been removed no longer counts, though it fades out for a few milliseconds.
+    /// </summary>
+    public int LatencyFrames
+    {
+        get
+        {
+            long total = 0;
+            foreach (var (entry, leaving) in Volatile.Read(ref _snapshot).Slots)
+            {
+                if (!leaving && !entry.IsBypassed)
+                    total += entry.LatencyFrames;
+            }
+
+            return (int)Math.Min(total, int.MaxValue);
+        }
+    }
+
     /// <summary>Entries still registered that threw and are no longer called.</summary>
     public int BypassedCount
     {
@@ -312,6 +331,7 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
             var entry = new Entry(this, stage, priority, _sequence++, callback, processor, tap)
             {
                 Mix = tap is null ? 0 : _fadeFrames,
+                LatencyFrames = Math.Max(0, processor?.LatencyFrames ?? 0),
             };
             _active.Add(entry);
             Publish();
@@ -387,6 +407,9 @@ internal sealed class AudioPipeline(AudioFormat format, int maximumBlockSize) : 
         public IAudioProcessor? Processor { get; } = processor;
         public AudioTapCallback? Tap { get; } = tap;
         public long RemovedInVersion { get; set; }
+
+        /// <summary>What the processor said after <see cref="IAudioProcessor.Prepare"/>.</summary>
+        public int LatencyFrames { get; init; }
 
         /// <summary>Rendering thread, once published. 0 is the entry's input, the fade length its output.</summary>
         public int Mix { get; set; }

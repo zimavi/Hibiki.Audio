@@ -20,6 +20,18 @@ public interface IAudioProcessor : IDisposable
         int maximumBlockSize
     );
 
+    /// <summary>
+    /// How many frames this processor delays the sound by (a lookahead, a linear-phase filter): what comes out of it is
+    /// that much later than what went in. Read once, after <see cref="Prepare"/>, and not allowed to change afterwards.
+    /// The engine takes it off the position it reports, so that the position is that of what is heard. A processor that
+    /// delays nothing leaves it at 0.
+    /// </summary>
+    /// <remarks>
+    /// The tail still inside the processor when a source ends is not played out: the end of a song loses up to this many
+    /// frames of the effect's output.
+    /// </remarks>
+    int LatencyFrames => 0;
+
     /// <summary>Modifies a block in place on the audio thread: no blocking, no allocation, do not keep the span.</summary>
     void Process(
         Span<float> samples,

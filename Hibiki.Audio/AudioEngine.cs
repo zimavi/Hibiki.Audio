@@ -301,7 +301,7 @@ public sealed class AudioEngine : IAsyncDisposable
                 return ToTime(loaded.Length ?? start);
 
             // What is still on its way out is counted in output frames, each worth Speed frames of the source.
-            var held = (long)((_safety.LatencyFrames + (_device?.LatencyFrames ?? 0)) * Speed);
+            var held = (long)((_pipeline.LatencyFrames + _safety.LatencyFrames + (_device?.LatencyFrames ?? 0)) * Speed);
             return ToTime(Math.Max(start, rendered - held));
         }
     }
