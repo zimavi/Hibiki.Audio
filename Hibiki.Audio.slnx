@@ -3,6 +3,7 @@
     <Project Path="Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/Hibiki.Audio.FFmpeg.Native.csproj" />
     <Project Path="Hibiki.Audio.Native/Hibiki.Audio.Miniaudio.Native/Hibiki.Audio.Miniaudio.Native.csproj" />
     <Project Path="Hibiki.Audio.Native/Hibiki.Audio.Stretch.Native/Hibiki.Audio.Stretch.Native.csproj" />
+    <Project Path="Hibiki.Audio.Native/Hibiki.Audio.Video.Native/Hibiki.Audio.Video.Native.csproj" />
   </Folder>
   <Project Path="Hibiki.Audio/Hibiki.Audio.csproj" />
   <Project Path="Hibiki.Audio.AotTest/Hibiki.Audio.AotTest.csproj" />

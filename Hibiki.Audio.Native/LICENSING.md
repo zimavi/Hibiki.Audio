@@ -62,6 +62,31 @@ If changing the FFmpeg ABI, rebuild the wrapper against the new headers and
 libraries as well. On platforms with signing requirements, an application
 may need to be re-signed after a local replacement.
 
+## FFmpeg and dav1d for video
+
+Hibiki.Audio.Video.Native, which is optional, carries a second, separate build of the same FFmpeg 9.0.3 (libavcodec,
+libavformat, libavutil and libswscale) under library names with the suffix -hbkv, so that it can be loaded beside the
+audio build above, which it neither replaces nor changes. It is LGPL-2.1-or-later in the same way: no GPL, nonfree or
+version3 components, network support disabled, and only the components listed in scripts/build-ffmpeg-video.sh
+(demuxers for WebM/Matroska, MP4 and Ogg; decoders for VP8, VP9, Theora and AV1). The AV1 decoder is dav1d 1.5.5
+(BSD-2-Clause, https://code.videolan.org/videolan/dav1d), built by the same script as a static library and linked into
+libavcodec-hbkv; its licence is at licenses/dav1d/COPYING.dav1d in the package. The script checks both upstream source
+archives against pinned SHA-256 values:
+
+    FFmpeg 9.0.3   ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da
+    dav1d 1.5.5    ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+
+The package includes both archives (source/ffmpeg-9.0.3.tar.xz, source/dav1d-1.5.5.tar.xz), the LGPL text, the build
+script, the wrapper (hibiki_video) with its tests and test clips, and the configure command and compiler versions for
+each of win-x64, linux-x64 and osx-arm64. To rebuild, proceed as for the audio build above with
+scripts/build-ffmpeg-video.sh; it also needs meson and ninja. Replacing the libraries works as described for the audio
+build, with the -hbkv names and ABI major versions (avcodec 63, avformat 63, avutil 61, swscale 10), and the dav1d
+inside libavcodec-hbkv can be changed only by rebuilding that library.
+
+The codecs were chosen because their licensors offer them royalty-free (VP8, VP9, Theora, AV1); H.264, HEVC and other
+codecs whose patent pools charge for distribution are left out. That is not a guarantee that no third party holds
+patents that read on them, and it is for whoever distributes the libraries to judge.
+
 ## miniaudio
 
 Hibiki.Audio.Miniaudio.Native incorporates miniaudio 0.11.26 under MIT No
@@ -82,7 +107,7 @@ Hibiki.Audio.Native/third_party and Hibiki.Audio.Native/shim.
 
 ## Redistribution
 
-When redistributing Hibiki's FFmpeg libraries, preserve the applicable
+When redistributing Hibiki's FFmpeg libraries (the audio and the video build alike), preserve the applicable
 copyright and license notices and provide access to the exact corresponding
 source and build instructions. Keep the libraries replaceable and do not
 prohibit modification or reverse engineering for debugging those modifications

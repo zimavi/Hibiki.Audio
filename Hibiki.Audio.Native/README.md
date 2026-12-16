@@ -8,6 +8,7 @@ FFmpeg struct. One shared library per job.
 | `hibiki_miniaudio` (output) | `shim/hibiki_miniaudio.{h,c}` over the vendored miniaudio in `third_party/miniaudio` | built, tested against the null device and a real device |
 | `hibiki_stretch` (time stretching) | `shim/hibiki_stretch.{h,cpp}` over the vendored Signalsmith headers in `third_party` | used by `Hibiki.Audio.Stretch` |
 | `hibiki_ffmpeg` (decoding) | `shim/hibiki_ffmpeg.{h,c}` over Hibiki's FFmpeg build (below) | used by `Hibiki.Audio.FFmpeg`; tested by its format tests |
+| `hibiki_video` (video decoding, optional) | `shim/hibiki_video.{h,c}` over Hibiki's second, video-only FFmpeg build (see Video) | built and tested in C (`tests/video_smoke.c`); no managed project uses it yet |
 
 ## Build and test
 
@@ -90,3 +91,39 @@ See [LICENSING.md](LICENSING.md).
 - Timing is measured in the audio callback (gap between callbacks, time spent in the managed callback) for the
   dropout test of increment 4.
 - Only `hbk_ma_*` symbols are exported by the output library, and `hbk_st_*` by the stretcher.
+
+## Video
+
+```
+bash scripts/build-ffmpeg-video.sh              # on Linux: Linux and Windows
+bash scripts/build-ffmpeg-video.sh osx-arm64    # on an Apple Silicon Mac
+```
+
+An optional second FFmpeg 9.0.3, with its libraries suffixed `-hbkv` (`avcodec-hbkv-63.dll`, `libavcodec-hbkv.so.63`,
+`libavcodec-hbkv.63.dylib`, and likewise avformat, avutil and swscale 10) so that it can be loaded in the same process as
+the audio one (`-hibiki`) without either seeing the other: the two have the same function names, and only the
+file names, and loading each wrapper without making its names global, keep them apart. `tests/coexist_smoke.c` checks
+that: through the wrapper of each build, only that build opens what it has (WAV for the audio one, WebM for the video
+one). It has demuxers for WebM/Matroska, MP4 and Ogg, decoders for VP8, VP9, Theora and AV1 (dav1d 1.5.5, built by the
+script and linked in statically; FFmpeg's own AV1 decoder only works with hardware), and swscale; no audio decoders and
+no network. The audio build is not touched. It is in the package `Hibiki.Audio.Video.Native`, about 8.5 MB unpacked on
+Linux, most of it dav1d inside avcodec.
+
+Needs what the audio build needs, and meson and ninja for dav1d (`apt install meson ninja-build`, `brew install meson
+ninja`). Source, objects and installed headers go in their own folders under `HIBIKI_FFMPEG_WORK`; the output goes to
+`Hibiki.Audio.Video.Native/runtimes/<rid>/native`.
+
+`hibiki_video` opens the best video stream of a file or of a stream the caller reads (`hbk_vd_stream`, as for audio),
+skipping cover pictures, and delivers BGRA pictures with their time and duration, optionally reduced to fit a box.
+Colours are converted by swscale from what the frame says (BT.709 from 720 lines up when it says nothing). Transparency is
+not supported: the VP8, VP9 and AV1 decoders here ignore the second layer WebM and MP4 use for it, and A is always 255. A seek goes to the keyframe before the time, decodes on and drops what
+precedes it: `hbk_vd_seek` makes the next picture read the one shown at that time, and a time past the end gives the
+last picture. Unlike audio, a seek does not open the file again; FFmpeg's seek within a file already read is reliable for
+video. Time zero is the container's start time. `hbk_vd_read` with no buffer decodes and drops a picture, for catching up.
+Damaged packets are skipped, 50 in a row or an I/O error is a failure, as for audio.
+
+`tests/video_smoke.c` decodes the clips in `tests/fixtures/video` (`make-fixtures.sh` makes them: red for half a second,
+blue for half a second, with a white square moving along the top; VP8, VP9, AV1, Theora, VP9 with AAC in MP4, a
+720-line one with no colour tags, and an M4A with only a cover picture) and checks codecs, sizes, times, colours, seeking
+(forward, back, between pictures, past the end), size limits, input through callbacks (seekable or not), cancelling, and
+a cut-off file.
