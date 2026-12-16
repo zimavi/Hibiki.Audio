@@ -114,6 +114,10 @@ Needs what the audio build needs, and meson and ninja for dav1d (`apt install me
 ninja`). Source, objects and installed headers go in their own folders under `HIBIKI_FFMPEG_WORK`; the output goes to
 `Hibiki.Audio.Video.Native/runtimes/<rid>/native`.
 
+The win-x64 video build needs a mingw-w64 newer than 8.0 for the AV1 Direct3D types: Ubuntu 24.04's (11.0) has them,
+22.04's does not and the script stops at `av1_d3d11va is missing`. So CI builds it in a job of its own on 24.04, and
+linux-x64 stays on 22.04, whose glibc is the one the libraries need.
+
 `hibiki_video` opens the best video stream of a file or of a stream the caller reads (`hbk_vd_stream`, as for audio),
 skipping cover pictures, and delivers BGRA pictures with their time and duration, optionally reduced to fit a box.
 Colours are converted by swscale from what the frame says (BT.709 from 720 lines up when it says nothing). Transparency is
