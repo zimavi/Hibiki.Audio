@@ -13,10 +13,14 @@
     <ProjectReference Include="..\Hibiki.Audio.Stretch\Hibiki.Audio.Stretch.csproj" />
     <ProjectReference Include="..\Hibiki.Audio.FFmpeg\Hibiki.Audio.FFmpeg.csproj" />
     <ProjectReference Include="..\Hibiki.Audio.Miniaudio\Hibiki.Audio.Miniaudio.csproj" />
+    <ProjectReference Include="..\Hibiki.Audio.Video\Hibiki.Audio.Video.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="Fixtures/tone*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The clips the native tests read too. -->
+    <None Include="..\Hibiki.Audio.Native\tests\fixtures\video\*" Exclude="..\Hibiki.Audio.Native\tests\fixtures\video\make-fixtures.sh"
+          Link="Fixtures\video\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

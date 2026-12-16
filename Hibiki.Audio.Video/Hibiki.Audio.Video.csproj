@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Optional video decoding over the second FFmpeg build. Does not depend on the audio engine. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
+    <Description>Optional video decoding for Hibiki Audio: VP8, VP9, Theora and AV1 pictures that follow a clock you give it.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hibiki.Audio.Native\Hibiki.Audio.Video.Native\Hibiki.Audio.Video.Native.csproj" />
+  </ItemGroup>
+</Project>

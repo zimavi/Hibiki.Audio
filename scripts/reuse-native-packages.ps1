@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot
 $directory = (Resolve-Path -LiteralPath $PackageDirectory).Path
 $reused = [Collections.Generic.List[string]]::new()
 
-foreach ($component in @("FFmpeg", "Miniaudio", "Stretch")) {
+foreach ($component in @("FFmpeg", "Miniaudio", "Stretch", "Video")) {
     $id = "Hibiki.Audio.$component.Native"
     $version = (Get-Content -Raw (Join-Path $root "Hibiki.Audio.Native/$id/version.txt")).Trim()
     $file = "$id.$version.nupkg"

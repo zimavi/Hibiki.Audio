@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Carries Hibiki's video FFmpeg (the libraries named -hbkv, with dav1d inside libavcodec) and the wrapper under
+       runtimes/<rid>/native. scripts/build-ffmpeg-video.sh fills that folder (it is git-ignored); anything that
+       references this project gets the files in its output. Beside the audio FFmpeg, not instead of it. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt').Trim())</Version>
+    <Description>Native FFmpeg libraries (video only) and the Hibiki video decoding wrapper.</Description>
+    <PackageLicenseExpression>Apache-2.0 AND LGPL-2.1-or-later AND BSD-2-Clause</PackageLicenseExpression>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <NativeAsset Include="runtimes/win-x64/native/hibiki_video.dll;
+                          runtimes/win-x64/native/avcodec-hbkv-63.dll;
+                          runtimes/win-x64/native/avformat-hbkv-63.dll;
+                          runtimes/win-x64/native/avutil-hbkv-61.dll;
+                          runtimes/win-x64/native/swscale-hbkv-10.dll;
+                          runtimes/linux-x64/native/libhibiki_video.so;
+                          runtimes/linux-x64/native/libavcodec-hbkv.so.63;
+                          runtimes/linux-x64/native/libavformat-hbkv.so.63;
+                          runtimes/linux-x64/native/libavutil-hbkv.so.61;
+                          runtimes/linux-x64/native/libswscale-hbkv.so.10;
+                          runtimes/osx-arm64/native/libhibiki_video.dylib;
+                          runtimes/osx-arm64/native/libavcodec-hbkv.63.dylib;
+                          runtimes/osx-arm64/native/libavformat-hbkv.63.dylib;
+                          runtimes/osx-arm64/native/libavutil-hbkv.61.dylib;
+                          runtimes/osx-arm64/native/libswscale-hbkv.10.dylib" />
+    <None Include="@(NativeAsset->Exists())"
+          CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="%(Identity)" />
+    <None Include="_._" Pack="true" PackagePath="lib/net10.0/" />
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="../LICENSING.md" Pack="true" PackagePath="/" />
+    <None Include="source/COPYING.LGPLv2.1" Pack="true" PackagePath="licenses/FFmpeg/" />
+    <None Include="source/COPYING.dav1d" Pack="true" PackagePath="licenses/dav1d/" />
+    <None Include="source/configure-*.txt" Pack="true" PackagePath="source/" />
+    <None Include="source/ffmpeg-9.0.3.tar.xz;source/dav1d-1.5.5.tar.xz" Pack="true" PackagePath="source/" />
+    <None Include="../../scripts/build-ffmpeg-video.sh" Pack="true" PackagePath="source/scripts/" />
+    <None Include="../shim/hibiki_video.c;../shim/hibiki_video.h" Pack="true" PackagePath="source/Hibiki.Audio.Native/shim/" />
+    <None Include="../tests/video_smoke.c;../tests/coexist_smoke.c" Pack="true" PackagePath="source/Hibiki.Audio.Native/tests/" />
+    <None Include="../tests/fixtures/video/*" Pack="true" PackagePath="source/Hibiki.Audio.Native/tests/fixtures/video/" />
+  </ItemGroup>
+  <!-- A source checkout can build with just the host RID (or none), but a NuGet release must be complete. -->
+  <Target Name="ValidateNativePackage" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('%(NativeAsset.Identity)')" Text="Missing native package asset: %(NativeAsset.Identity). Build all supported RIDs before packing." />
+    <Error Condition="!Exists('source/COPYING.LGPLv2.1') Or !Exists('source/COPYING.dav1d') Or !Exists('source/ffmpeg-9.0.3.tar.xz') Or !Exists('source/dav1d-1.5.5.tar.xz') Or !Exists('source/configure-win-x64.txt') Or !Exists('source/configure-linux-x64.txt') Or !Exists('source/configure-osx-arm64.txt')"
+           Text="Missing FFmpeg or dav1d corresponding source, license or build configuration. Run scripts/build-ffmpeg-video.sh on all supported platforms before packing." />
+  </Target>
+</Project>

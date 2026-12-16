@@ -32,7 +32,7 @@ function Copy-ArchiveEntries($source, $destination, [string[]] $names) {
     } finally { $archive.Dispose() }
 }
 
-foreach ($component in @("FFmpeg", "Miniaudio", "Stretch")) {
+foreach ($component in @("FFmpeg", "Miniaudio", "Stretch", "Video")) {
     $id = "Hibiki.Audio.$component.Native"
     $project = Join-Path $root "Hibiki.Audio.Native/$id"
     $version = (Get-Content -Raw (Join-Path $project "version.txt")).Trim()
@@ -50,12 +50,20 @@ foreach ($component in @("FFmpeg", "Miniaudio", "Stretch")) {
             Copy-ArchiveEntries $package (Join-Path $output "$id.$version.$rid.zip") (@($common + $licenses + $native) | Sort-Object)
         }
 
-        if ($component -eq "FFmpeg") {
-            # Keep the upstream archive byte-for-byte identical; the build archive keeps its rebuild layout.
+        if ($component -eq "FFmpeg" -or $component -eq "Video") {
+            # Keep the upstream archives byte-for-byte identical; the build archive keeps its rebuild layout.
+            # The video package also carries dav1d's.
             $source = @($package.Entries | Where-Object { $_.FullName -like "source/ffmpeg-*.tar.xz" })
             if ($source.Count -ne 1) { throw "Expected one FFmpeg corresponding source archive" }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($source[0], (Join-Path $output "$id.$version.$($source[0].Name)"))
-            $build = @($names | Where-Object { $_ -like "source/*" -and $_ -ne $source[0].FullName -and !$_.EndsWith("/") })
+            if ($component -eq "Video") {
+                $source += @($package.Entries | Where-Object { $_.FullName -like "source/dav1d-*.tar.xz" })
+                if ($source.Count -ne 2) { throw "Expected one dav1d corresponding source archive" }
+            }
+            foreach ($archive in $source) {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($archive, (Join-Path $output "$id.$version.$($archive.Name)"))
+            }
+            $archives = @($source.FullName)
+            $build = @($names | Where-Object { $_ -like "source/*" -and $archives -notcontains $_ -and !$_.EndsWith("/") })
             Copy-ArchiveEntries $package (Join-Path $output "$id.$version.build.zip") (@($common + $licenses + $build) | Sort-Object)
         }
     } finally { $package.Dispose() }

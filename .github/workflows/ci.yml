@@ -41,15 +41,18 @@ jobs:
 
   # FFmpeg and the wrapper over it, for linux-x64 and, cross-compiled, win-x64 (macOS builds its own, below). Built on the oldest Ubuntu supported,
   # which sets the glibc the Linux libraries need. Runs the wrapper's test on Linux; the Windows one is only compiled.
+  # Then the video FFmpeg (with dav1d) and its wrapper for linux-x64, and the test that loads both in one process.
   ffmpeg:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
-      - run: sudo apt-get update && sudo apt-get install -y nasm mingw-w64
+      - run: sudo apt-get update && sudo apt-get install -y nasm mingw-w64 meson ninja-build
 
       - run: bash scripts/build-ffmpeg.sh
+
+      - run: bash scripts/build-ffmpeg-video.sh linux-x64
 
       # For the jobs below: the libraries of both systems, and the compiled Windows test with its DLLs.
       - uses: actions/upload-artifact@v7
@@ -59,14 +62,45 @@ jobs:
           path: |
             Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/runtimes
             Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/source
+            Hibiki.Audio.Native/Hibiki.Audio.Video.Native/runtimes
+            Hibiki.Audio.Native/Hibiki.Audio.Video.Native/source
             Hibiki.Audio.Native/build/ffmpeg-win-x64
+
+  # The video FFmpeg and its wrapper for win-x64, on a newer Ubuntu than the job above: hardware AV1 decoding needs the
+  # Direct3D types of a mingw-w64 newer than 22.04's 8.0. Windows has no glibc to mind.
+  ffmpeg-video-win:
+    name: ffmpeg video win-x64
+    needs: ffmpeg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: sudo apt-get update && sudo apt-get install -y nasm mingw-w64 meson ninja-build
+
+      # For the audio libraries, which the test of both builds in one process loads.
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg
+          path: Hibiki.Audio.Native
+
+      - run: bash scripts/build-ffmpeg-video.sh win-x64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: video-win-x64
+          if-no-files-found: error
+          path: |
+            Hibiki.Audio.Native/Hibiki.Audio.Video.Native/runtimes/win-x64
+            Hibiki.Audio.Native/Hibiki.Audio.Video.Native/source
+            Hibiki.Audio.Native/build/video-win-x64
 
   # The miniaudio and stretch wrappers, built with the platform's own compiler, and the managed backends on top of the native
   # libraries. Tests use miniaudio's null device: no sound hardware. (The test that opens the real device skips without
   # HIBIKI_REAL_AUDIO.) macos-15 is Apple Silicon and the oldest macOS the libraries are built for.
   native:
     name: native ${{ matrix.os }}
-    needs: ffmpeg
+    needs: [ffmpeg, ffmpeg-video-win]
     strategy:
       fail-fast: false
       matrix:
@@ -81,7 +115,7 @@ jobs:
             rid: osx-arm64
             script: bash scripts/build-native.sh
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
 
@@ -98,13 +132,33 @@ jobs:
           name: ffmpeg
           path: Hibiki.Audio.Native
 
+      - if: runner.os != 'macOS'
+        uses: actions/download-artifact@v8
+        with:
+          name: video-win-x64
+          path: Hibiki.Audio.Native
+
       # FFmpeg, the wrapper over it and the wrapper's test.
       - if: runner.os == 'macOS'
         run: bash scripts/build-ffmpeg.sh
 
+      # The video FFmpeg (with dav1d), its wrapper and their tests, and the test that loads both wrappers.
+      - if: runner.os == 'macOS'
+        run: brew install meson ninja && bash scripts/build-ffmpeg-video.sh
+
       - if: runner.os == 'Windows'
         working-directory: Hibiki.Audio.Native/build/ffmpeg-win-x64
         run: ./ffmpeg_smoke.exe
+
+      - if: runner.os == 'Windows'
+        working-directory: Hibiki.Audio.Native/build/video-win-x64
+        shell: pwsh
+        run: |
+          ./video_smoke.exe ../../tests/fixtures/video
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Full paths with backslashes: the test loads the libraries with an altered search path.
+          ./coexist_smoke.exe (Join-Path $PWD hibiki_ffmpeg.dll) (Join-Path $PWD hibiki_video.dll) (Resolve-Path ../../tests/fixtures/video/vp9.webm).Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - run: dotnet build Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release
 
@@ -137,8 +191,17 @@ jobs:
             Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native/source
           if-no-files-found: error
 
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: video-osx-arm64
+          path: |
+            Hibiki.Audio.Native/Hibiki.Audio.Video.Native/runtimes/osx-arm64
+            Hibiki.Audio.Native/Hibiki.Audio.Video.Native/source
+          if-no-files-found: error
+
   pack:
-    needs: [build, ffmpeg, native]
+    needs: [build, ffmpeg, ffmpeg-video-win, native]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -155,8 +218,18 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
+          name: video-win-x64
+          path: Hibiki.Audio.Native
+
+      - uses: actions/download-artifact@v8
+        with:
           name: ffmpeg-osx-arm64
           path: Hibiki.Audio.Native/Hibiki.Audio.FFmpeg.Native
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: video-osx-arm64
+          path: Hibiki.Audio.Native/Hibiki.Audio.Video.Native
 
       - uses: actions/download-artifact@v8
         with:
