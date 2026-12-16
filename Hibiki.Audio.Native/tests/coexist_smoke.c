@@ -81,7 +81,7 @@ int main(int argc, char** argv)
     int32_t (*audio_open)(const char*, int32_t, int32_t, const int32_t*, void**);
     int32_t (*audio_read)(void*, float*, int32_t, int32_t*);
     void (*audio_close)(void*);
-    int32_t (*video_open)(const char*, int32_t, int32_t, const int32_t*, void**);
+    int32_t (*video_open)(const char*, int32_t, int32_t, int32_t, const int32_t*, void**);
     void (*video_close)(void*);
     void* decoder = NULL;
     float samples[1024];
@@ -104,7 +104,7 @@ int main(int argc, char** argv)
     audio_open = (int32_t(*)(const char*, int32_t, int32_t, const int32_t*, void**))symbol(audio, "hbk_ff_open_file");
     audio_read = (int32_t(*)(void*, float*, int32_t, int32_t*))symbol(audio, "hbk_ff_read");
     audio_close = (void (*)(void*))symbol(audio, "hbk_ff_close");
-    video_open = (int32_t(*)(const char*, int32_t, int32_t, const int32_t*, void**))symbol(video, "hbk_vd_open_file");
+    video_open = (int32_t(*)(const char*, int32_t, int32_t, int32_t, const int32_t*, void**))symbol(video, "hbk_vd_open_file");
     video_close = (void (*)(void*))symbol(video, "hbk_vd_close");
     CHECK(audio_version && video_version && audio_open && audio_read && audio_close && video_open && video_close);
     if (failures > 0) {
@@ -126,12 +126,12 @@ int main(int argc, char** argv)
     CHECK(decoder == NULL);
 
     /* The video build reads the WebM, and cannot open the WAV. */
-    CHECK(video_open(argv[3], 0, 0, NULL, &decoder) == 0);
+    CHECK(video_open(argv[3], 0, 0, 0, NULL, &decoder) == 0);
     if (decoder != NULL) {
         video_close(decoder);
     }
     decoder = NULL;
-    CHECK(video_open("hbk-coexist.wav", 0, 0, NULL, &decoder) < 0);
+    CHECK(video_open("hbk-coexist.wav", 0, 0, 0, NULL, &decoder) < 0);
     CHECK(decoder == NULL);
 
     /* And the audio one still works after the video one has been used. */

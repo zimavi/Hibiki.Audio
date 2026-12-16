@@ -46,8 +46,10 @@ await finished.Task;
 
 `Hibiki.Audio.Video` decodes the picture of a file or stream (VP8, VP9, Theora and AV1; no H.264 or HEVC) and hands
 it to you as BGRA frames that follow a clock you give it, usually `engine.Position`. It is separate from the audio
-engine, is not part of `Hibiki.Audio.Full`, and brings its own second FFmpeg build. It decodes in software; hardware
-decoding is not there yet. Drawing the frames is up to the application.
+engine, is not part of `Hibiki.Audio.Full`, and brings its own second FFmpeg build. It decodes in software, or, with
+`VideoOptions.HardwareDecoding`, VP9 and AV1 on the graphics hardware through Direct3D 11 on Windows and VideoToolbox on
+macOS (not on Linux); where that cannot be had it falls back to software, and `VideoInfo.UsesHardware` says which.
+Drawing the frames is up to the application.
 
 ```csharp
 using Hibiki.Audio.Video;

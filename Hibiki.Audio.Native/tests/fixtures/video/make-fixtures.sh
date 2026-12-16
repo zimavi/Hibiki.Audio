@@ -44,3 +44,7 @@ rm -f cover.png
 long='color=c=red:s=96x64:r=10:d=3[a];color=c=blue:s=96x64:r=10:d=3[b];color=c=white:s=8x8:r=10:d=6[q];'
 long+='[a][b]concat=n=2:v=1:a=0[bg];[bg][q]overlay=x=mod(n*8\,80):y=0'
 run -filter_complex "$long,$tv" "${tags[@]}" -c:v libvpx-vp9 -b:v 300k -g 30 -an vp9-long.webm
+
+# The same, in AV1: for the hardware tests, which the small clips may be too small for.
+run -filter_complex "color=c=red:s=1280x720:r=5:d=0.4,$tv,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown" \
+    -c:v libaom-av1 -cpu-used 8 -b:v 200k -g 100 -an av1-hd.mkv

@@ -61,7 +61,7 @@ static int read_picture(hbk_vd_decoder* d, picture* p)
 }
 
 /* Reads to the end, checking each picture: red before half a second, blue after, times in order, a tenth of a second each. */
-static void check_whole_clip(const char* name, const char* codec, int32_t width, int32_t height)
+static void check_whole_clip(const char* name, const char* codec, int32_t width, int32_t height, int32_t hardware)
 {
     char path[512];
     hbk_vd_decoder* d = NULL;
@@ -72,7 +72,7 @@ static void check_whole_clip(const char* name, const char* codec, int32_t width,
     int result;
 
     path_of(path, sizeof path, name);
-    result = hbk_vd_open_file(path, 0, 0, NULL, &d);
+    result = hbk_vd_open_file(path, 0, 0, hardware, NULL, &d);
     if (result < 0) {
         char message[128];
         hbk_vd_error_string(result, message, sizeof message);
@@ -81,9 +81,11 @@ static void check_whole_clip(const char* name, const char* codec, int32_t width,
         return;
     }
     hbk_vd_get_info(d, &info);
-    printf("%s: %s %dx%d, %d/%d fps, %lld us, seek %d\n", name, info.codec, (int)info.width, (int)info.height,
-           (int)info.frame_rate_num, (int)info.frame_rate_den, (long long)info.duration, (int)info.can_seek);
+    printf("%s: %s %dx%d, %d/%d fps, %lld us, seek %d, %s\n", name, info.codec, (int)info.width, (int)info.height,
+           (int)info.frame_rate_num, (int)info.frame_rate_den, (long long)info.duration, (int)info.can_seek,
+           info.hardware ? "by the hardware" : "by the processor");
     CHECK(strcmp(info.codec, codec) == 0);
+    CHECK(hardware || !info.hardware);
     CHECK(info.width == width && info.height == height && info.source_width == width && info.source_height == height);
     CHECK(info.frame_rate_num == 10 && info.frame_rate_den == 1);
     CHECK(info.pixel_aspect_num == 1 && info.pixel_aspect_den == 1);
@@ -109,7 +111,7 @@ static void check_whole_clip(const char* name, const char* codec, int32_t width,
     hbk_vd_close(d);
 }
 
-static void check_seeking(const char* name)
+static void check_seeking(const char* name, int32_t hardware)
 {
     char path[512];
     hbk_vd_decoder* d = NULL;
@@ -117,7 +119,7 @@ static void check_seeking(const char* name)
     picture p;
 
     path_of(path, sizeof path, name);
-    CHECK(hbk_vd_open_file(path, 0, 0, NULL, &d) == 0);
+    CHECK(hbk_vd_open_file(path, 0, 0, hardware, NULL, &d) == 0);
     if (d == NULL) {
         return;
     }
@@ -169,7 +171,7 @@ static void check_size_limit(void)
     path_of(path, sizeof path, "vp9.webm");
 
     /* 96x64 into a box of 48 by 48: the width limits. */
-    CHECK(hbk_vd_open_file(path, 48, 48, NULL, &d) == 0);
+    CHECK(hbk_vd_open_file(path, 48, 48, 0, NULL, &d) == 0);
     hbk_vd_get_info(d, &info);
     CHECK(info.width == 48 && info.height == 32 && info.source_width == 96 && info.source_height == 64);
     alloc_picture(&p, &info);
@@ -178,11 +180,11 @@ static void check_size_limit(void)
     hbk_vd_close(d);
 
     /* 96x64 into 200 by 32: the height limits. A box larger than the video never enlarges it. */
-    CHECK(hbk_vd_open_file(path, 200, 32, NULL, &d) == 0);
+    CHECK(hbk_vd_open_file(path, 200, 32, 0, NULL, &d) == 0);
     hbk_vd_get_info(d, &info);
     CHECK(info.width == 48 && info.height == 32);
     hbk_vd_close(d);
-    CHECK(hbk_vd_open_file(path, 1000, 1000, NULL, &d) == 0);
+    CHECK(hbk_vd_open_file(path, 1000, 1000, 0, NULL, &d) == 0);
     hbk_vd_get_info(d, &info);
     CHECK(info.width == 96 && info.height == 64);
     hbk_vd_close(d);
@@ -197,7 +199,7 @@ static void check_untagged_colours(void)
     picture p;
 
     path_of(path, sizeof path, "vp9-hd.webm");
-    CHECK(hbk_vd_open_file(path, 320, 180, NULL, &d) == 0);
+    CHECK(hbk_vd_open_file(path, 320, 180, 0, NULL, &d) == 0);
     hbk_vd_get_info(d, &info);
     CHECK(info.source_width == 1280 && info.source_height == 720 && info.width == 320 && info.height == 180);
     alloc_picture(&p, &info);
@@ -207,6 +209,37 @@ static void check_untagged_colours(void)
     hbk_vd_close(d);
 }
 
+/* Asking for the hardware gives the same pictures whether the machine has it for the clip or not. What it did is only
+   told, as the machines the tests run on differ. */
+static void check_hardware(void)
+{
+    static const struct { const char* name; const char* codec; } hd[] = { { "vp9-hd.webm", "vp9" }, { "av1-hd.mkv", "av1" } };
+
+    for (size_t i = 0; i < sizeof hd / sizeof hd[0]; i++) {
+        char path[512];
+        hbk_vd_decoder* d = NULL;
+        hbk_vd_info info;
+        picture p;
+
+        path_of(path, sizeof path, hd[i].name);
+        CHECK(hbk_vd_open_file(path, 0, 0, 1, NULL, &d) == 0);
+        if (d == NULL) {
+            continue;
+        }
+        hbk_vd_get_info(d, &info);
+        printf("%s: %s %dx%d %s\n", hd[i].name, info.codec, (int)info.width, (int)info.height,
+               info.hardware ? "by the hardware" : "by the processor");
+        CHECK(strcmp(info.codec, hd[i].codec) == 0 && info.width == 1280 && info.height == 720);
+        alloc_picture(&p, &info);
+        CHECK(read_picture(d, &p) == 1 && p.time == 0 && is_colour(&p, 1, 0, 12));
+        CHECK(read_picture(d, &p) == 1 && p.time == 200000 && is_colour(&p, 1, 0, 12));
+        CHECK(read_picture(d, &p) == 0);
+        CHECK(hbk_vd_seek(d, 250000) == 0 && read_picture(d, &p) == 1 && p.time == 200000);
+        free(p.pixels);
+        hbk_vd_close(d);
+    }
+}
+
 /* A file with only sound and a cover picture has no video; neither has a file of another kind. */
 static void check_no_video(void)
 {
@@ -214,21 +247,21 @@ static void check_no_video(void)
     hbk_vd_decoder* d = NULL;
 
     path_of(path, sizeof path, "cover-art.m4a");
-    CHECK(hbk_vd_open_file(path, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
     CHECK(d == NULL);
 
     /* A video this build cannot decode (H.264) is no video, not some other failure. */
     path_of(path, sizeof path, "h264.mp4");
-    CHECK(hbk_vd_open_file(path, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
     CHECK(d == NULL);
 
     path_of(path, sizeof path, "make-fixtures.sh");
-    CHECK(hbk_vd_open_file(path, 0, 0, NULL, &d) < 0);
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) < 0);
     CHECK(d == NULL);
 
-    CHECK(hbk_vd_open_file("does-not-exist.webm", 0, 0, NULL, &d) < 0);
-    CHECK(hbk_vd_open_file(NULL, 0, 0, NULL, &d) < 0);
-    CHECK(hbk_vd_open_file(path, -1, 0, NULL, &d) < 0);
+    CHECK(hbk_vd_open_file("does-not-exist.webm", 0, 0, 0, NULL, &d) < 0);
+    CHECK(hbk_vd_open_file(NULL, 0, 0, 0, NULL, &d) < 0);
+    CHECK(hbk_vd_open_file(path, -1, 0, 0, NULL, &d) < 0);
 }
 
 typedef struct reader {
@@ -272,10 +305,12 @@ static void check_stream(int seekable)
     stream.length = length;
 
     /* A one-way stream cannot give an MP4 whose index is at the end, which this one's is not (made with faststart). */
-    CHECK(hbk_vd_open_stream(&stream, 0, 0, NULL, &d) == 0);
+    /* The hardware is asked for, and a stream that cannot seek is the processor's whatever is asked. */
+    CHECK(hbk_vd_open_stream(&stream, 0, 0, 1, NULL, &d) == 0);
     if (d != NULL) {
         hbk_vd_get_info(d, &info);
         CHECK(info.can_seek == seekable);
+        CHECK(seekable || !info.hardware);
         alloc_picture(&p, &info);
         while (read_picture(d, &p) == 1) {
             count++;
@@ -299,7 +334,7 @@ static void check_cancel(void)
     int32_t cancel = 1;
 
     path_of(path, sizeof path, "vp9.webm");
-    CHECK(hbk_vd_open_file(path, 0, 0, &cancel, &d) < 0);
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, &cancel, &d) < 0);
     CHECK(d == NULL);
 }
 
@@ -333,7 +368,7 @@ static void check_truncated(void)
     fclose(out);
     free(data);
 
-    if (hbk_vd_open_file(cut, 0, 0, NULL, &d) == 0) {
+    if (hbk_vd_open_file(cut, 0, 0, 0, NULL, &d) == 0) {
         hbk_vd_info info;
         picture p;
         int result;
@@ -367,16 +402,23 @@ int main(int argc, char** argv)
     hbk_vd_error_string(HBK_VD_NO_VIDEO, version, sizeof version);
     printf("FFmpeg %s; no video is \"%s\"\n", hbk_vd_ffmpeg_version(), version);
 
-    check_whole_clip("vp8.webm", "vp8", 96, 64);
-    check_whole_clip("vp9.webm", "vp9", 96, 64);
-    check_whole_clip("av1.mkv", "av1", 96, 64);
-    check_whole_clip("theora.ogv", "theora", 96, 64);
-    check_whole_clip("vp9-audio.mp4", "vp9", 96, 64);
+    check_whole_clip("vp8.webm", "vp8", 96, 64, 0);
+    check_whole_clip("vp9.webm", "vp9", 96, 64, 0);
+    check_whole_clip("av1.mkv", "av1", 96, 64, 0);
+    check_whole_clip("theora.ogv", "theora", 96, 64, 0);
+    check_whole_clip("vp9-audio.mp4", "vp9", 96, 64, 0);
+    /* Small as they are, the hardware may well refuse them: then the processor does it, with the same result. */
+    check_whole_clip("vp9.webm", "vp9", 96, 64, 1);
+    check_whole_clip("av1.mkv", "av1", 96, 64, 1);
+    check_whole_clip("vp8.webm", "vp8", 96, 64, 1);
 
-    check_seeking("vp9.webm");
-    check_seeking("av1.mkv");
-    check_seeking("theora.ogv");
-    check_seeking("vp9-audio.mp4");
+    check_seeking("vp9.webm", 0);
+    check_seeking("av1.mkv", 0);
+    check_seeking("theora.ogv", 0);
+    check_seeking("vp9-audio.mp4", 0);
+    check_seeking("vp9.webm", 1);
+    check_seeking("av1.mkv", 1);
+    check_hardware();
 
     check_size_limit();
     check_untagged_colours();

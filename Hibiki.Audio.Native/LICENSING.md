@@ -70,7 +70,9 @@ audio build above, which it neither replaces nor changes. It is LGPL-2.1-or-late
 version3 components, network support disabled, and only the components listed in scripts/build-ffmpeg-video.sh
 (demuxers for WebM/Matroska, MP4 and Ogg; decoders for VP8, VP9, Theora and AV1). The AV1 decoder is dav1d 1.5.5
 (BSD-2-Clause, https://code.videolan.org/videolan/dav1d), built by the same script as a static library and linked into
-libavcodec-hbkv; its licence is at licenses/dav1d/COPYING.dav1d in the package. The script checks both upstream source
+libavcodec-hbkv; its licence is at licenses/dav1d/COPYING.dav1d in the package. Hardware decoding uses the system's own
+Direct3D 11 (Windows) and VideoToolbox (macOS) through FFmpeg's LGPL code, loaded at run time or already part of the
+system; nothing is added to the package for it. The script checks both upstream source
 archives against pinned SHA-256 values:
 
     FFmpeg 9.0.3   ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da

@@ -4,6 +4,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/pixfmt.h>
 #include <libswscale/swscale.h>
 
@@ -13,6 +14,17 @@
 #define HBK_MAX_BAD_PACKETS 50
 #define HBK_IO_BUFFER 32768
 #define HBK_MICROSECONDS ((AVRational){ 1, 1000000 })
+
+/* The hardware decoding this build can have, if any: the system's own, so that nothing is needed beyond the system. */
+#if defined(_WIN32)
+#  define HBK_HW_TYPE AV_HWDEVICE_TYPE_D3D11VA
+#  define HBK_HW_FORMAT AV_PIX_FMT_D3D11
+#elif defined(__APPLE__)
+#  define HBK_HW_TYPE AV_HWDEVICE_TYPE_VIDEOTOOLBOX
+#  define HBK_HW_FORMAT AV_PIX_FMT_VIDEOTOOLBOX
+#else
+#  define HBK_HW_FORMAT AV_PIX_FMT_NONE /* no picture has it */
+#endif
 
 /* The wrapper's own constant, written out so that the header needs no FFmpeg include. */
 _Static_assert(HBK_VD_NO_VIDEO == AVERROR_STREAM_NOT_FOUND, "HBK_VD_NO_VIDEO is AVERROR_STREAM_NOT_FOUND");
@@ -30,6 +42,8 @@ struct hbk_vd_decoder {
     AVFrame* held;          /* while seeking: the last picture that starts at or before the target */
     AVFrame* ahead;         /* while seeking: the first one after it, which the next read takes */
     AVFrame* target_frame;  /* the caller's memory, described afresh for every conversion */
+    AVFrame* readback;      /* a hardware picture copied to ordinary memory */
+    int hardware_seen;      /* a picture came out of the hardware */
     SwsContext* scaler;
     hbk_vd_info info;
     int64_t origin;         /* the container's start time, in microseconds */
@@ -225,12 +239,122 @@ static void hbk_fill_info(hbk_vd_decoder* d, int32_t max_width, int32_t max_heig
     }
 }
 
+/* Opens the decoder the processor runs. */
+static int hbk_open_software(hbk_vd_decoder* d)
+{
+    const AVStream* stream = d->format->streams[d->stream];
+    const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    int result;
+
+    d->codec = avcodec_alloc_context3(codec);
+    if (d->codec == NULL) {
+        return AVERROR(ENOMEM);
+    }
+    result = avcodec_parameters_to_context(d->codec, stream->codecpar);
+    if (result < 0) {
+        return result;
+    }
+    d->codec->pkt_timebase = stream->time_base;
+    d->codec->thread_count = 0; /* as many as FFmpeg finds worth using */
+    return avcodec_open2(d->codec, codec, NULL);
+}
+
+#ifdef HBK_HW_TYPE
+/* Offers the hardware's kind of picture and nothing else: a decoder that then has no other is for the processor to open. */
+static enum AVPixelFormat hbk_get_format(AVCodecContext* codec, const enum AVPixelFormat* formats)
+{
+    (void)codec;
+    for (const enum AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; format++) {
+        if (*format == HBK_HW_FORMAT) {
+            return *format;
+        }
+    }
+    return AV_PIX_FMT_NONE;
+}
+
+static int hbk_seek_to(hbk_vd_decoder* decoder, int64_t time);
+static int hbk_decode(hbk_vd_decoder* d);
+
+/* Tries to open the decoder the graphics hardware runs. Returns 0 when it does, with the source back at its start;
+   1 when it does not (this build has none for the codec, no device, or the first picture would not come out of it),
+   with nothing left of the attempt; or a negative error when the source cannot be taken back to the start. */
+static int hbk_try_hardware(hbk_vd_decoder* d)
+{
+    const AVStream* stream = d->format->streams[d->stream];
+    const enum AVCodecID id = stream->codecpar->codec_id;
+    const AVCodec* codec = NULL;
+    AVBufferRef* device = NULL;
+    int result;
+
+    if (id == AV_CODEC_ID_VP9) {
+        codec = avcodec_find_decoder(id);
+    } else if (id == AV_CODEC_ID_AV1) {
+        codec = avcodec_find_decoder_by_name("av1"); /* FFmpeg's own, which only the hardware can run; dav1d is the processor's */
+    }
+    if (codec == NULL) {
+        return 1;
+    }
+    for (int i = 0;; i++) {
+        const AVCodecHWConfig* config = avcodec_get_hw_config(codec, i);
+        if (config == NULL) {
+            return 1;
+        }
+        if (config->device_type == HBK_HW_TYPE && (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
+            break;
+        }
+    }
+    if (av_hwdevice_ctx_create(&device, HBK_HW_TYPE, NULL, NULL, 0) < 0) {
+        return 1;
+    }
+
+    d->codec = avcodec_alloc_context3(codec);
+    if (d->codec == NULL) {
+        av_buffer_unref(&device);
+        return 1;
+    }
+    result = avcodec_parameters_to_context(d->codec, stream->codecpar);
+    if (result >= 0) {
+        d->codec->pkt_timebase = stream->time_base;
+        d->codec->thread_count = 1; /* the hardware does the work, and frame threads are not safe with it */
+        d->codec->get_format = hbk_get_format;
+        d->codec->hw_device_ctx = device; /* the context owns it now */
+        device = NULL;
+        result = avcodec_open2(d->codec, codec, NULL);
+    }
+    av_buffer_unref(&device);
+    if (result < 0) {
+        avcodec_free_context(&d->codec);
+        return 1;
+    }
+
+    /* Only the first picture shows that it works: a GPU may not know a profile, or a size, until it is given one. */
+    d->hardware_seen = 0;
+    result = hbk_decode(d);
+    av_frame_unref(d->frame);
+    if (result >= 0 && d->hardware_seen) {
+        result = hbk_seek_to(d, 0);
+        if (result < 0) {
+            return result;
+        }
+        d->info.hardware = 1;
+        return 0;
+    }
+    avcodec_free_context(&d->codec);
+    result = hbk_seek_to(d, 0);
+    return result < 0 ? result : 1;
+}
+#else
+static int hbk_try_hardware(hbk_vd_decoder* d)
+{
+    (void)d;
+    return 1;
+}
+#endif
+
 /* On failure the decoder holds whatever got made, for hbk_vd_close. */
-static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_height)
+static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, int32_t hardware)
 {
     const char* url = d->url;
-    const AVCodec* codec;
-    const AVStream* stream;
     int result;
 
     d->format = avformat_alloc_context();
@@ -265,26 +389,17 @@ static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_heig
         }
     }
 
-    stream = d->format->streams[d->stream];
-    codec = avcodec_find_decoder(stream->codecpar->codec_id);
-    d->codec = avcodec_alloc_context3(codec);
-    if (d->codec == NULL) {
-        return AVERROR(ENOMEM);
-    }
-    result = avcodec_parameters_to_context(d->codec, stream->codecpar);
-    if (result < 0) {
-        return result;
-    }
-    d->codec->pkt_timebase = stream->time_base;
-    d->codec->thread_count = 0; /* as many as FFmpeg finds worth using */
-    result = avcodec_open2(d->codec, codec, NULL);
-    if (result < 0) {
-        return result;
-    }
-
     d->origin = d->format->start_time != AV_NOPTS_VALUE ? d->format->start_time : 0;
     hbk_fill_info(d, max_width, max_height);
-    return 0;
+
+    /* The hardware's way back to the start is a seek, which a stream that cannot seek has not got. */
+    if (hardware != 0 && d->info.can_seek) {
+        result = hbk_try_hardware(d);
+        if (result < 0) {
+            return result;
+        }
+    }
+    return d->codec != NULL ? 0 : hbk_open_software(d);
 }
 
 static int hbk_new(hbk_vd_decoder** out)
@@ -302,9 +417,10 @@ static int hbk_new(hbk_vd_decoder** out)
     d->held = av_frame_alloc();
     d->ahead = av_frame_alloc();
     d->target_frame = av_frame_alloc();
+    d->readback = av_frame_alloc();
     d->scaler = sws_alloc_context();
     if (d->packet == NULL || d->frame == NULL || d->held == NULL || d->ahead == NULL || d->target_frame == NULL ||
-        d->scaler == NULL) {
+        d->readback == NULL || d->scaler == NULL) {
         hbk_vd_close(d);
         return AVERROR(ENOMEM);
     }
@@ -317,9 +433,9 @@ static int hbk_new(hbk_vd_decoder** out)
 }
 
 /* Opens what the new decoder was given. On failure the decoder is gone. */
-static int hbk_start(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, hbk_vd_decoder** out)
+static int hbk_start(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, int32_t hardware, hbk_vd_decoder** out)
 {
-    const int result = hbk_open_input(d, max_width, max_height);
+    const int result = hbk_open_input(d, max_width, max_height, hardware);
     if (result < 0) {
         hbk_vd_close(d);
         return result;
@@ -329,8 +445,8 @@ static int hbk_start(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, h
     return 0;
 }
 
-int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, const int32_t* cancel,
-                         hbk_vd_decoder** out)
+int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, int32_t hardware,
+                         const int32_t* cancel, hbk_vd_decoder** out)
 {
     hbk_vd_decoder* d;
     size_t length;
@@ -358,11 +474,11 @@ int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height
     memcpy(d->url, "file:", 5);
     memcpy(d->url + 5, path, length + 1);
     d->cancel = cancel;
-    return hbk_start(d, max_width, max_height, out);
+    return hbk_start(d, max_width, max_height, hardware, out);
 }
 
-int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32_t max_height, const int32_t* cancel,
-                           hbk_vd_decoder** out)
+int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32_t max_height, int32_t hardware,
+                           const int32_t* cancel, hbk_vd_decoder** out)
 {
     hbk_vd_decoder* d;
     int result;
@@ -380,7 +496,7 @@ int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32
     }
     d->source = *stream;
     d->cancel = cancel;
-    return hbk_start(d, max_width, max_height, out);
+    return hbk_start(d, max_width, max_height, hardware, out);
 }
 
 void hbk_vd_get_info(const hbk_vd_decoder* decoder, hbk_vd_info* info)
@@ -394,6 +510,7 @@ void hbk_vd_close(hbk_vd_decoder* decoder)
         return;
     }
     sws_free_context(&decoder->scaler);
+    av_frame_free(&decoder->readback);
     av_frame_free(&decoder->target_frame);
     av_frame_free(&decoder->ahead);
     av_frame_free(&decoder->held);
@@ -436,6 +553,30 @@ static void hbk_stamp(hbk_vd_decoder* d)
     d->next_time = frame->pts + duration;
 }
 
+/* A picture the graphics hardware made becomes one in ordinary memory, at once: the hardware has only a few surfaces,
+   and the seek holds some pictures. */
+static int hbk_download(hbk_vd_decoder* d)
+{
+    AVFrame* copy = d->readback;
+    int result;
+
+    av_frame_unref(copy);
+    result = av_hwframe_transfer_data(copy, d->frame, 0);
+    if (result >= 0) {
+        result = av_frame_copy_props(copy, d->frame);
+    }
+    if (result < 0) {
+        return result;
+    }
+    /* The surface can be larger than the picture, as the coded size is. */
+    copy->width = d->frame->width;
+    copy->height = d->frame->height;
+    av_frame_unref(d->frame);
+    av_frame_move_ref(d->frame, copy);
+    d->hardware_seen = 1;
+    return 0;
+}
+
 /* Decodes the next picture into d->frame. Returns 0, AVERROR_EOF at the end, or an error. */
 static int hbk_decode(hbk_vd_decoder* d)
 {
@@ -443,6 +584,12 @@ static int hbk_decode(hbk_vd_decoder* d)
 
     for (;;) {
         result = avcodec_receive_frame(d->codec, d->frame);
+        if (result >= 0 && d->frame->format == HBK_HW_FORMAT) {
+            result = hbk_download(d);
+            if (result < 0) {
+                av_frame_unref(d->frame);
+            }
+        }
         if (result >= 0) {
             d->bad_packets = 0;
             hbk_stamp(d);
@@ -593,17 +740,11 @@ int32_t hbk_vd_read(hbk_vd_decoder* decoder, uint8_t* bgra, int32_t stride, int6
     return 0;
 }
 
-int32_t hbk_vd_seek(hbk_vd_decoder* decoder, int64_t time)
+static int hbk_seek_to(hbk_vd_decoder* decoder, int64_t time)
 {
     const AVStream* stream = decoder->format->streams[decoder->stream];
     int result;
 
-    if (time < 0) {
-        return AVERROR(EINVAL);
-    }
-    if (!decoder->info.can_seek) {
-        return AVERROR(ENOSYS);
-    }
     /* On to the keyframe before the time; everything after it is decoded and the pictures before the time dropped. */
     result = av_seek_frame(decoder->format, decoder->stream,
                            av_rescale_q(time + decoder->origin, HBK_MICROSECONDS, stream->time_base),
@@ -612,7 +753,9 @@ int32_t hbk_vd_seek(hbk_vd_decoder* decoder, int64_t time)
         decoder->error = result; /* the file may have been moved; only another seek can tell */
         return result;
     }
-    avcodec_flush_buffers(decoder->codec);
+    if (decoder->codec != NULL) {
+        avcodec_flush_buffers(decoder->codec);
+    }
     av_frame_unref(decoder->frame);
     av_frame_unref(decoder->held);
     av_frame_unref(decoder->ahead);
@@ -623,4 +766,15 @@ int32_t hbk_vd_seek(hbk_vd_decoder* decoder, int64_t time)
     decoder->target = time;
     decoder->seeking = 1;
     return 0;
+}
+
+int32_t hbk_vd_seek(hbk_vd_decoder* decoder, int64_t time)
+{
+    if (time < 0) {
+        return AVERROR(EINVAL);
+    }
+    if (!decoder->info.can_seek) {
+        return AVERROR(ENOSYS);
+    }
+    return hbk_seek_to(decoder, time);
 }

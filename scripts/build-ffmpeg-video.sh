@@ -31,6 +31,9 @@ export SOURCE_DATE_EPOCH=1795843130
 demuxers=(matroska mov ogg)
 decoders=(vp8 vp9 theora libdav1d)
 parsers=(vp8 vp9 av1)
+# Hardware decoding is the system's own, Direct3D 11 on Windows and VideoToolbox on macOS; Linux has none. FFmpeg's AV1
+# decoder is one only the hardware can run, so it is built next to dav1d, which stays the processor's.
+hwaccels=()
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="${HIBIKI_FFMPEG_WORK:-$HOME/.cache/hibiki-ffmpeg}"
@@ -157,13 +160,19 @@ EOF
             options+=(
                 --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32-
                 --enable-w32threads --extra-ldflags=-static-libgcc
+                --enable-d3d11va --enable-decoder=av1
             )
+            hwaccels=(vp9_d3d11va vp9_d3d11va2 av1_d3d11va av1_d3d11va2)
             ;;
         osx-arm64)
             # So that the libraries find each other in the folder they are in.
-            options+=(--enable-pthreads --install-name-dir=@loader_path)
+            options+=(--enable-pthreads --install-name-dir=@loader_path --enable-videotoolbox --enable-decoder=av1)
+            hwaccels=(vp9_videotoolbox av1_videotoolbox)
             ;;
     esac
+    if [ ${#hwaccels[@]} -gt 0 ]; then
+        options+=("--enable-hwaccel=$(join "${hwaccels[@]}")")
+    fi
 
     cd "$build"
     # Only dav1d is to be found, and nothing of the system's.
@@ -184,6 +193,9 @@ EOF
     done
     for name in "${parsers[@]}"; do
         grep -q "#define CONFIG_$(upper "$name")_PARSER 1" config_components.h || fail "parser $name is missing"
+    done
+    for name in "${hwaccels[@]}"; do
+        grep -q "#define CONFIG_$(upper "$name")_HWACCEL 1" config_components.h || fail "hardware decoder $name is missing"
     done
 
     make -j"$(getconf _NPROCESSORS_ONLN)"

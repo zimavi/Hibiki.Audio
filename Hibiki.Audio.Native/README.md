@@ -105,8 +105,9 @@ the audio one (`-hibiki`) without either seeing the other: the two have the same
 file names, and loading each wrapper without making its names global, keep them apart. `tests/coexist_smoke.c` checks
 that: through the wrapper of each build, only that build opens what it has (WAV for the audio one, WebM for the video
 one). It has demuxers for WebM/Matroska, MP4 and Ogg, decoders for VP8, VP9, Theora and AV1 (dav1d 1.5.5, built by the
-script and linked in statically; FFmpeg's own AV1 decoder only works with hardware), and swscale; no audio decoders and
-no network. The audio build is not touched. It is in the package `Hibiki.Audio.Video.Native`, about 8.5 MB unpacked on
+script and linked in statically; FFmpeg's own AV1 decoder, which only works with hardware, is built on Windows and macOS
+next to it), the system's hardware decoding for VP9 and AV1 (Direct3D 11 on Windows, VideoToolbox on macOS; none on Linux,
+where VAAPI would make libva a requirement for the whole library), and swscale; no audio decoders and no network. The audio build is not touched. It is in the package `Hibiki.Audio.Video.Native`, about 8.5 MB unpacked on
 Linux, most of it dav1d inside avcodec.
 
 Needs what the audio build needs, and meson and ninja for dav1d (`apt install meson ninja-build`, `brew install meson
@@ -121,6 +122,13 @@ precedes it: `hbk_vd_seek` makes the next picture read the one shown at that tim
 last picture. Unlike audio, a seek does not open the file again; FFmpeg's seek within a file already read is reliable for
 video. Time zero is the container's start time. `hbk_vd_read` with no buffer decodes and drops a picture, for catching up.
 Damaged packets are skipped, 50 in a row or an I/O error is a failure, as for audio.
+
+With `hardware` set, VP9 and AV1 are opened on the system's decoder; the first picture decides whether that works (a GPU
+may not know a profile, or a size: the 96x64 test clips are refused by most), and if not, the source is taken back to the
+start and the processor's decoder opened. That is why a source that cannot seek is never tried. Each picture is copied back
+to ordinary memory as it comes out, since the hardware has only a few surfaces and the seek holds some. A device lost
+midway ends in the same failure as damaged data. `hbk_vd_info.hardware` says what happened; the tests only print it,
+because the machines differ.
 
 `tests/video_smoke.c` decodes the clips in `tests/fixtures/video` (`make-fixtures.sh` makes them: red for half a second,
 blue for half a second, with a white square moving along the top; VP8, VP9, AV1, Theora, VP9 with AAC in MP4, a

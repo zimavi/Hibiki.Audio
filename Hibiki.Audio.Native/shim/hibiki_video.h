@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 /* Changes whenever anything below changes incompatibly. The managed side refuses a library that disagrees. */
-#define HBK_VD_ABI_VERSION 1
+#define HBK_VD_ABI_VERSION 2
 
 #define HBK_VD_CODEC_CAPACITY 32
 
@@ -52,6 +52,7 @@ typedef struct hbk_vd_info {
     int32_t can_seek;
     int64_t bit_rate;         /* bits per second of the whole source, 0 unknown */
     int64_t duration;         /* microseconds, -1 unknown; what the container says, which can be an estimate */
+    int32_t hardware;         /* 1 when the pictures are decoded by the graphics hardware, 0 when by the processor */
 } hbk_vd_info;
 
 HBK_VD_API int32_t hbk_vd_abi_version(void);
@@ -64,10 +65,14 @@ HBK_VD_API void hbk_vd_error_string(int32_t result, char* buffer, int32_t capaci
 /* Opens the best video stream of a local file; cover pictures (an attached picture in a tag) do not count.
    Pictures come out at the video's own size, or, when max_width and max_height are above 0, reduced (never enlarged),
    keeping the shape, to fit inside that box.
+   hardware asks for decoding by the graphics hardware (Direct3D 11 on Windows, VideoToolbox on macOS) where this build,
+   the codec (VP9 and AV1) and the machine allow it; anything else, and any failure of it, is decoded by the processor, and
+   hbk_vd_info.hardware says which. It needs a source that can seek: a stream that cannot is decoded by the processor.
+   Hardware pictures are copied back to ordinary memory before they are converted.
    cancel may be NULL. Another thread stops the open by setting it to non-zero: it takes effect at the next read, and the
    open then fails or, if it was all but done, may still succeed. Not looked at after the call returns. */
-HBK_VD_API int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, const int32_t* cancel,
-                                    hbk_vd_decoder** out);
+HBK_VD_API int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, int32_t hardware,
+                                    const int32_t* cancel, hbk_vd_decoder** out);
 
 /* A stream the caller reads for the decoder. The functions are called only from within hbk_vd_open_stream, hbk_vd_read
    and hbk_vd_seek, on the thread that calls those. Positions count from where the data begins. */
@@ -83,7 +88,7 @@ typedef struct hbk_vd_stream {
 /* As hbk_vd_open_file, over a stream. The struct is copied; what opaque points to must live until the decoder is closed.
    A stream that cannot seek gives a decoder that cannot either. */
 HBK_VD_API int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32_t max_height,
-                                      const int32_t* cancel, hbk_vd_decoder** out);
+                                      int32_t hardware, const int32_t* cancel, hbk_vd_decoder** out);
 
 HBK_VD_API void hbk_vd_get_info(const hbk_vd_decoder* decoder, hbk_vd_info* info);
 

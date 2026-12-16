@@ -307,6 +307,44 @@ public sealed class VideoTests
         }
     }
 
+    [Theory]
+    [InlineData("vp9-hd.webm")]
+    [InlineData("av1-hd.mkv")]
+    [InlineData("vp9.webm")] // too small for most hardware: the processor does it, with the same result
+    public void Asking_for_the_hardware_gives_the_same_pictures(string clip)
+    {
+        var clock = new Clock();
+        using var decoder = Open(clip, clock, new VideoOptions { HardwareDecoding = true, MaxWidth = 320, MaxHeight = 180 });
+
+        // Whether the hardware did it depends on the machine.
+        // Set on a machine known to have it (Windows with a GPU that decodes VP9 and AV1, an Apple Silicon Mac) to hold it to that.
+        if (Environment.GetEnvironmentVariable("HIBIKI_EXPECT_HARDWARE") == "1" && clip.Contains("-hd.", StringComparison.Ordinal))
+            Assert.True(decoder.Info.UsesHardware);
+
+        using var frame = Next(decoder);
+        Assert.True(IsRed(frame));
+
+        clock.Now = TimeSpan.FromSeconds(0.25);
+        decoder.Seek(clock.Now);
+        using var later = NextAt(decoder, TimeSpan.FromSeconds(0.2));
+        Assert.True(IsRed(later) || clip == "vp9.webm");
+    }
+
+    [Fact]
+    public void The_hardware_is_never_used_without_asking_or_for_a_probe_or_a_stream_that_cannot_seek()
+    {
+        var clock = new Clock();
+        using (var decoder = Open("vp9-hd.webm", clock))
+            Assert.False(decoder.Info.UsesHardware);
+
+        Assert.False(Probe(File_("vp9-hd.webm"))!.UsesHardware);
+
+        using var stream = new OneWay(File.ReadAllBytes(Clip("vp9-hd.webm")));
+        using var oneWay = VideoDecoder.Open(VideoSource.FromStream(stream), () => clock.Now,
+            new VideoOptions { HardwareDecoding = true }, Cancel);
+        Assert.False(oneWay.Info.UsesHardware);
+    }
+
     [Fact]
     public void A_source_without_video_cannot_be_opened()
     {

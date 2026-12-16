@@ -8,6 +8,7 @@ namespace Hibiki.Audio.Video;
 /// <param name="FrameRate">The average in frames per second; 0 when unknown.</param>
 /// <param name="Duration">What the container says, which can be an estimate; null when unknown.</param>
 /// <param name="BitRate">Of the whole source in bits per second; 0 when unknown.</param>
+/// <param name="UsesHardware">Whether the graphics hardware decodes it: only when asked for in <see cref="VideoOptions" /> and the machine, the codec and the picture allow; never for <see cref="VideoProbe" />.</param>
 public sealed record VideoInfo(
     string Codec,
     int Width,
@@ -18,4 +19,5 @@ public sealed record VideoInfo(
     double FrameRate,
     TimeSpan? Duration,
     bool CanSeek,
-    long BitRate);
+    long BitRate,
+    bool UsesHardware);

@@ -27,7 +27,7 @@ internal static unsafe class VideoNative
     /// Opens the source and returns FFmpeg's result; on 0 the handle is live. A stream source comes with its input, which the
     /// caller must Release or Close after closing the handle.
     /// </summary>
-    public static int Open(VideoSource source, int maxWidth, int maxHeight, CancellationToken cancellationToken,
+    public static int Open(VideoSource source, int maxWidth, int maxHeight, bool hardware, CancellationToken cancellationToken,
         out DecoderHandle handle, out StreamInput? input)
     {
         EnsureLoaded();
@@ -44,11 +44,11 @@ internal static unsafe class VideoNative
         {
             input = new StreamInput(stream, source.LeaveOpen);
             var native = input.Describe();
-            result = NativeMethods.OpenStream(&native, maxWidth, maxHeight, cancel, out handle);
+            result = NativeMethods.OpenStream(&native, maxWidth, maxHeight, hardware ? 1 : 0, cancel, out handle);
         }
         else
         {
-            result = NativeMethods.OpenFile(source.Path!, maxWidth, maxHeight, cancel, out handle);
+            result = NativeMethods.OpenFile(source.Path!, maxWidth, maxHeight, hardware ? 1 : 0, cancel, out handle);
         }
 
         // Whether or not the open got through, it is not wanted any more.
@@ -85,7 +85,8 @@ internal static unsafe class VideoNative
             native.FrameRateDen > 0 ? (double)native.FrameRateNum / native.FrameRateDen : 0,
             native.Duration >= 0 ? FromMicroseconds(native.Duration) : null,
             native.CanSeek != 0,
-            native.BitRate);
+            native.BitRate,
+            native.Hardware != 0);
     }
 
     public static TimeSpan FromMicroseconds(long microseconds) => TimeSpan.FromTicks(microseconds * (TimeSpan.TicksPerMillisecond / 1000));

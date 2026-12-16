@@ -19,7 +19,7 @@ public static class VideoProbe
         var stream = source.Stream;
         var start = stream is { CanSeek: true } ? stream.Position : 0;
 
-        var result = VideoNative.Open(source, 0, 0, cancellationToken, out var handle, out var input);
+        var result = VideoNative.Open(source, 0, 0, false, cancellationToken, out var handle, out var input);
         try
         {
             if (result == 0)
