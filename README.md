@@ -42,6 +42,28 @@ await engine.PlayAsync();
 await finished.Task;
 ```
 
+## Video (optional, experimental)
+
+`Hibiki.Audio.Video` decodes the picture of a file or stream (VP8, VP9, Theora and AV1; no H.264 or HEVC) and hands
+it to you as BGRA frames that follow a clock you give it, usually `engine.Position`. It is separate from the audio
+engine, is not part of `Hibiki.Audio.Full`, and brings its own second FFmpeg build. It decodes in software; hardware
+decoding is not there yet. Drawing the frames is up to the application.
+
+```csharp
+using Hibiki.Audio.Video;
+
+if (VideoProbe.Probe(VideoSource.FromFile("clip.webm")) is not null)
+{
+    using var video = VideoDecoder.Open(VideoSource.FromFile("clip.webm"), () => engine.Position);
+    // on each display frame:
+    using var frame = video.TryGetFrame(); // the newest picture due now, or null if there is nothing new
+    // after a seek of the audio: video.Seek(position)
+}
+```
+
+The decoder catches up with a clock that jumps by itself; `Seek` makes it exact. `Pause` stops decoding while the
+pictures are not shown, and `Resume` brings it back to the clock. Frames are leased: dispose each one.
+
 ## Building from source
 
 The native libraries are not in the Git repository. Build them for your platform before running the player or native

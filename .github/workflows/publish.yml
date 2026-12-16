@@ -126,7 +126,7 @@ jobs:
             native_version=$(tr -d '[:space:]' < "Hibiki.Audio.Native/$id/version.txt")
             push_package "$id.$native_version.nupkg"
           done
-          for id in Hibiki.Audio Hibiki.Audio.FFmpeg Hibiki.Audio.Miniaudio Hibiki.Audio.Stretch Hibiki.Audio.Full; do
+          for id in Hibiki.Audio Hibiki.Audio.FFmpeg Hibiki.Audio.Miniaudio Hibiki.Audio.Stretch Hibiki.Audio.Video Hibiki.Audio.Full; do
             push_package "$id.$version.nupkg" --skip-duplicate
           done
 

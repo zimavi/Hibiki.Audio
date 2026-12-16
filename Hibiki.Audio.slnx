@@ -16,4 +16,5 @@
   <Project Path="Hibiki.Audio.Player/Hibiki.Audio.Player.csproj" />
   <Project Path="Hibiki.Audio.Stretch/Hibiki.Audio.Stretch.csproj" />
   <Project Path="Hibiki.Audio.Tests/Hibiki.Audio.Tests.csproj" />
+  <Project Path="Hibiki.Audio.Video/Hibiki.Audio.Video.csproj" />
 </Solution>

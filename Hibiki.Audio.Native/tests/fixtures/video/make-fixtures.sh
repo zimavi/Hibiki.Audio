@@ -38,3 +38,9 @@ run -filter_complex "color=c=red:s=1280x720:r=5:d=0.4,$tv,setparams=colorspace=u
 run -f lavfi -i 'color=c=red:s=96x64:d=0.1' -frames:v 1 -y cover.png
 run "${tone[@]}" -i cover.png -map 0:a -map 1:v -c:a aac -c:v png -disposition:v attached_pic cover-art.m4a
 rm -f cover.png
+
+# Six seconds, red for three and blue for three, a keyframe every three seconds: for the managed tests that follow a clock
+# through jumps.
+long='color=c=red:s=96x64:r=10:d=3[a];color=c=blue:s=96x64:r=10:d=3[b];color=c=white:s=8x8:r=10:d=6[q];'
+long+='[a][b]concat=n=2:v=1:a=0[bg];[bg][q]overlay=x=mod(n*8\,80):y=0'
+run -filter_complex "$long,$tv" "${tags[@]}" -c:v libvpx-vp9 -b:v 300k -g 30 -an vp9-long.webm
