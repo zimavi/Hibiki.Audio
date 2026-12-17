@@ -44,12 +44,17 @@ await finished.Task;
 
 ## Video (optional, experimental)
 
-`Hibiki.Audio.Video` decodes the picture of a file or stream (VP8, VP9, Theora and AV1; no H.264 or HEVC) and hands
+`Hibiki.Audio.Video` decodes the picture of a file or stream (VP8, VP9, Theora and AV1) and hands
 it to you as BGRA frames that follow a clock you give it, usually `engine.Position`. It is separate from the audio
 engine, is not part of `Hibiki.Audio.Full`, and brings its own second FFmpeg build. It decodes in software, or, with
 `VideoOptions.HardwareDecoding`, VP9 and AV1 on the graphics hardware through Direct3D 11 on Windows and VideoToolbox on
 macOS (not on Linux); where that cannot be had it falls back to software, and `VideoInfo.UsesHardware` says which.
 Drawing the frames is up to the application.
+
+The package ships no H.264 or HEVC decoder. With `VideoOptions.SystemCodecs` it uses the operating system's own where
+there is one, on Windows only so far: H.264 is part of Windows (not the N editions without the Media Feature Pack),
+HEVC needs the "HEVC Video Extensions" from the Microsoft Store. `VideoSupport.DecoderFor("hevc")` says who would
+decode a codec. The system's decoders are narrower than FFmpeg's (10-bit H.264, for one, is refused).
 
 ```csharp
 using Hibiki.Audio.Video;

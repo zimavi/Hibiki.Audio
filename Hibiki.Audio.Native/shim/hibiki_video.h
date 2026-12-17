@@ -28,13 +28,22 @@ extern "C" {
 #endif
 
 /* Changes whenever anything below changes incompatibly. The managed side refuses a library that disagrees. */
-#define HBK_VD_ABI_VERSION 2
+#define HBK_VD_ABI_VERSION 3
 
 #define HBK_VD_CODEC_CAPACITY 32
 
 /* What the open functions return for a source that has no video a decoder here can show: no video stream, only cover
    pictures, or a codec this build does not have. It is FFmpeg's AVERROR_STREAM_NOT_FOUND. */
 #define HBK_VD_NO_VIDEO (-1381258232)
+
+/* What the flags of the open functions ask for. */
+#define HBK_VD_HARDWARE 1      /* decoding by the graphics hardware */
+#define HBK_VD_SYSTEM_CODECS 2 /* the system's decoders, for the codecs this build has none for */
+
+/* What hbk_vd_decoder_for says. */
+#define HBK_VD_DECODER_NONE 0
+#define HBK_VD_DECODER_BUNDLED 1
+#define HBK_VD_DECODER_SYSTEM 2
 
 typedef struct hbk_vd_decoder hbk_vd_decoder;
 
@@ -62,16 +71,24 @@ HBK_VD_API const char* hbk_vd_ffmpeg_version(void);
 
 HBK_VD_API void hbk_vd_error_string(int32_t result, char* buffer, int32_t capacity);
 
+/* Who decodes a codec, by FFmpeg's name for it ("h264", "hevc", "vp9"): this build, the system (H.264 and HEVC on
+   Windows, where it has the decoders), or nothing. The system's is used only when a source is opened with
+   HBK_VD_SYSTEM_CODECS, and it may still refuse a particular video. */
+HBK_VD_API int32_t hbk_vd_decoder_for(const char* codec);
+
 /* Opens the best video stream of a local file; cover pictures (an attached picture in a tag) do not count.
    Pictures come out at the video's own size, or, when max_width and max_height are above 0, reduced (never enlarged),
    keeping the shape, to fit inside that box.
-   hardware asks for decoding by the graphics hardware (Direct3D 11 on Windows, VideoToolbox on macOS) where this build,
+   flags is 0 or the constants above. HBK_VD_HARDWARE asks for decoding by the graphics hardware (Direct3D 11 on Windows, VideoToolbox on macOS) where this build,
    the codec (VP9 and AV1) and the machine allow it; anything else, and any failure of it, is decoded by the processor, and
    hbk_vd_info.hardware says which. It needs a source that can seek: a stream that cannot is decoded by the processor.
    Hardware pictures are copied back to ordinary memory before they are converted.
+   HBK_VD_SYSTEM_CODECS also shows H.264 and HEVC, where the system has a decoder for them; it runs on the processor, and
+   HBK_VD_HARDWARE does not apply to it. A video the decoder refuses is HBK_VD_NO_VIDEO, found by decoding its first
+   picture; in a stream that cannot seek it is found only on reading.
    cancel may be NULL. Another thread stops the open by setting it to non-zero: it takes effect at the next read, and the
    open then fails or, if it was all but done, may still succeed. Not looked at after the call returns. */
-HBK_VD_API int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, int32_t hardware,
+HBK_VD_API int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, int32_t flags,
                                     const int32_t* cancel, hbk_vd_decoder** out);
 
 /* A stream the caller reads for the decoder. The functions are called only from within hbk_vd_open_stream, hbk_vd_read
@@ -88,7 +105,7 @@ typedef struct hbk_vd_stream {
 /* As hbk_vd_open_file, over a stream. The struct is copied; what opaque points to must live until the decoder is closed.
    A stream that cannot seek gives a decoder that cannot either. */
 HBK_VD_API int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32_t max_height,
-                                      int32_t hardware, const int32_t* cancel, hbk_vd_decoder** out);
+                                      int32_t flags, const int32_t* cancel, hbk_vd_decoder** out);
 
 HBK_VD_API void hbk_vd_get_info(const hbk_vd_decoder* decoder, hbk_vd_info* info);
 

@@ -10,9 +10,13 @@ internal static unsafe partial class NativeMethods
     public const string Library = "hibiki_video";
 
     /// <summary>Must equal HBK_VD_ABI_VERSION in the header.</summary>
-    public const int AbiVersion = 2;
+    public const int AbiVersion = 3;
 
     public const int CodecCapacity = 32;
+
+    // HBK_VD_HARDWARE and HBK_VD_SYSTEM_CODECS
+    public const int Hardware = 1;
+    public const int SystemCodecs = 2;
 
     // The same FFmpeg error codes as the header documents; they are the same on every system supported.
     public const int NoSuchFile = -2;               // AVERROR(ENOENT)
@@ -42,13 +46,17 @@ internal static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     private static partial void GetErrorString(int result, byte* buffer, int capacity);
 
+    [LibraryImport(Library, EntryPoint = "hbk_vd_decoder_for", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int DecoderFor(string codec);
+
     [LibraryImport(Library, EntryPoint = "hbk_vd_open_file", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int OpenFile(string path, int maxWidth, int maxHeight, int hardware, int* cancel, out DecoderHandle decoder);
+    public static partial int OpenFile(string path, int maxWidth, int maxHeight, int flags, int* cancel, out DecoderHandle decoder);
 
     [LibraryImport(Library, EntryPoint = "hbk_vd_open_stream")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int OpenStream(NativeStream* stream, int maxWidth, int maxHeight, int hardware, int* cancel, out DecoderHandle decoder);
+    public static partial int OpenStream(NativeStream* stream, int maxWidth, int maxHeight, int flags, int* cancel, out DecoderHandle decoder);
 
     [LibraryImport(Library, EntryPoint = "hbk_vd_get_info")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

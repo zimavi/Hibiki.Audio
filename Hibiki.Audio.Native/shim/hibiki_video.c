@@ -1,5 +1,6 @@
 #define HBK_VD_BUILDING
 #include "hibiki_video.h"
+#include "hbk_system.h"
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -31,7 +32,8 @@ _Static_assert(HBK_VD_NO_VIDEO == AVERROR_STREAM_NOT_FOUND, "HBK_VD_NO_VIDEO is 
 
 struct hbk_vd_decoder {
     AVFormatContext* format;
-    AVCodecContext* codec;
+    AVCodecContext* codec;  /* NULL when the system's decoder is used */
+    hbk_system* system;
     AVIOContext* io;        /* ours, over a stream; NULL for a file */
     int stream;
     char* url;              /* NULL for a stream */
@@ -77,6 +79,7 @@ void hbk_vd_error_string(int32_t result, char* buffer, int32_t capacity)
 static void hbk_close_input(hbk_vd_decoder* d)
 {
     avcodec_free_context(&d->codec);
+    hbk_system_close(&d->system);
     avformat_close_input(&d->format);
     if (d->io != NULL) {
         av_freep(&d->io->buffer); /* not necessarily the one it was made with */
@@ -158,8 +161,9 @@ static int hbk_open_stream_io(hbk_vd_decoder* d)
 }
 
 /* The stream to show: not a cover picture (a tag's attached picture is a video stream to FFmpeg), one this build can
-   decode, the largest if there are several. Returns its index or HBK_VD_NO_VIDEO. */
-static int hbk_choose_stream(const AVFormatContext* format)
+   decode (the system's decoders too, if they are wanted), the largest if there are several. Returns its index or
+   HBK_VD_NO_VIDEO. */
+static int hbk_choose_stream(const AVFormatContext* format, int system_codecs)
 {
     int best = HBK_VD_NO_VIDEO;
     int64_t best_area = 0;
@@ -170,7 +174,9 @@ static int hbk_choose_stream(const AVFormatContext* format)
         int64_t area;
 
         if (parameters->codec_type != AVMEDIA_TYPE_VIDEO || (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0 ||
-            parameters->width <= 0 || parameters->height <= 0 || avcodec_find_decoder(parameters->codec_id) == NULL) {
+            parameters->width <= 0 || parameters->height <= 0 ||
+            (avcodec_find_decoder(parameters->codec_id) == NULL &&
+             !(system_codecs && hbk_system_has(parameters->codec_id)))) {
             continue;
         }
         area = (int64_t)parameters->width * parameters->height;
@@ -259,6 +265,31 @@ static int hbk_open_software(hbk_vd_decoder* d)
     return avcodec_open2(d->codec, codec, NULL);
 }
 
+static int hbk_seek_to(hbk_vd_decoder* decoder, int64_t time);
+static int hbk_decode(hbk_vd_decoder* d);
+static int hbk_io_error(const hbk_vd_decoder* d);
+
+/* Opens the system's decoder, for a codec there is no other for. Only the first picture shows that it takes the video,
+   which is asked of a source that can go back to its start afterwards. */
+static int hbk_open_system(hbk_vd_decoder* d)
+{
+    const AVStream* stream = d->format->streams[d->stream];
+    int result;
+
+    if (hbk_system_open(stream->codecpar, stream->time_base, &d->system) < 0) {
+        return HBK_VD_NO_VIDEO;
+    }
+    if (!d->info.can_seek) {
+        return 0;
+    }
+    result = hbk_decode(d);
+    av_frame_unref(d->frame);
+    if (result < 0) {
+        return hbk_io_error(d) < 0 ? hbk_io_error(d) : HBK_VD_NO_VIDEO;
+    }
+    return hbk_seek_to(d, 0);
+}
+
 #ifdef HBK_HW_TYPE
 /* Offers the hardware's kind of picture and nothing else: a decoder that then has no other is for the processor to open. */
 static enum AVPixelFormat hbk_get_format(AVCodecContext* codec, const enum AVPixelFormat* formats)
@@ -271,9 +302,6 @@ static enum AVPixelFormat hbk_get_format(AVCodecContext* codec, const enum AVPix
     }
     return AV_PIX_FMT_NONE;
 }
-
-static int hbk_seek_to(hbk_vd_decoder* decoder, int64_t time);
-static int hbk_decode(hbk_vd_decoder* d);
 
 /* Tries to open the decoder the graphics hardware runs. Returns 0 when it does, with the source back at its start;
    1 when it does not (this build has none for the codec, no device, or the first picture would not come out of it),
@@ -352,7 +380,7 @@ static int hbk_try_hardware(hbk_vd_decoder* d)
 #endif
 
 /* On failure the decoder holds whatever got made, for hbk_vd_close. */
-static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, int32_t hardware)
+static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, int32_t flags)
 {
     const char* url = d->url;
     int result;
@@ -378,7 +406,7 @@ static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_heig
     if (result < 0) {
         return result;
     }
-    result = hbk_choose_stream(d->format);
+    result = hbk_choose_stream(d->format, (flags & HBK_VD_SYSTEM_CODECS) != 0);
     if (result < 0) {
         return result;
     }
@@ -392,8 +420,12 @@ static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_heig
     d->origin = d->format->start_time != AV_NOPTS_VALUE ? d->format->start_time : 0;
     hbk_fill_info(d, max_width, max_height);
 
+    if (avcodec_find_decoder(d->format->streams[d->stream]->codecpar->codec_id) == NULL) {
+        return hbk_open_system(d); /* it was chosen, so the system's decoders are wanted and have one */
+    }
+
     /* The hardware's way back to the start is a seek, which a stream that cannot seek has not got. */
-    if (hardware != 0 && d->info.can_seek) {
+    if ((flags & HBK_VD_HARDWARE) != 0 && d->info.can_seek) {
         result = hbk_try_hardware(d);
         if (result < 0) {
             return result;
@@ -433,9 +465,9 @@ static int hbk_new(hbk_vd_decoder** out)
 }
 
 /* Opens what the new decoder was given. On failure the decoder is gone. */
-static int hbk_start(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, int32_t hardware, hbk_vd_decoder** out)
+static int hbk_start(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, int32_t flags, hbk_vd_decoder** out)
 {
-    const int result = hbk_open_input(d, max_width, max_height, hardware);
+    const int result = hbk_open_input(d, max_width, max_height, flags);
     if (result < 0) {
         hbk_vd_close(d);
         return result;
@@ -445,7 +477,20 @@ static int hbk_start(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, i
     return 0;
 }
 
-int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, int32_t hardware,
+int32_t hbk_vd_decoder_for(const char* codec)
+{
+    const AVCodecDescriptor* descriptor = codec != NULL ? avcodec_descriptor_get_by_name(codec) : NULL;
+
+    if (descriptor == NULL) {
+        return HBK_VD_DECODER_NONE;
+    }
+    if (avcodec_find_decoder(descriptor->id) != NULL) {
+        return HBK_VD_DECODER_BUNDLED;
+    }
+    return hbk_system_has(descriptor->id) ? HBK_VD_DECODER_SYSTEM : HBK_VD_DECODER_NONE;
+}
+
+int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height, int32_t flags,
                          const int32_t* cancel, hbk_vd_decoder** out)
 {
     hbk_vd_decoder* d;
@@ -474,10 +519,10 @@ int32_t hbk_vd_open_file(const char* path, int32_t max_width, int32_t max_height
     memcpy(d->url, "file:", 5);
     memcpy(d->url + 5, path, length + 1);
     d->cancel = cancel;
-    return hbk_start(d, max_width, max_height, hardware, out);
+    return hbk_start(d, max_width, max_height, flags, out);
 }
 
-int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32_t max_height, int32_t hardware,
+int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32_t max_height, int32_t flags,
                            const int32_t* cancel, hbk_vd_decoder** out)
 {
     hbk_vd_decoder* d;
@@ -496,7 +541,7 @@ int32_t hbk_vd_open_stream(const hbk_vd_stream* stream, int32_t max_width, int32
     }
     d->source = *stream;
     d->cancel = cancel;
-    return hbk_start(d, max_width, max_height, hardware, out);
+    return hbk_start(d, max_width, max_height, flags, out);
 }
 
 void hbk_vd_get_info(const hbk_vd_decoder* decoder, hbk_vd_info* info)
@@ -577,13 +622,24 @@ static int hbk_download(hbk_vd_decoder* d)
     return 0;
 }
 
+/* The decoder in use, FFmpeg's or the system's. */
+static int hbk_receive(hbk_vd_decoder* d)
+{
+    return d->system != NULL ? hbk_system_receive(d->system, d->frame) : avcodec_receive_frame(d->codec, d->frame);
+}
+
+static int hbk_send(hbk_vd_decoder* d, AVPacket* packet)
+{
+    return d->system != NULL ? hbk_system_send(d->system, packet) : avcodec_send_packet(d->codec, packet);
+}
+
 /* Decodes the next picture into d->frame. Returns 0, AVERROR_EOF at the end, or an error. */
 static int hbk_decode(hbk_vd_decoder* d)
 {
     int result;
 
     for (;;) {
-        result = avcodec_receive_frame(d->codec, d->frame);
+        result = hbk_receive(d);
         if (result >= 0 && d->frame->format == HBK_HW_FORMAT) {
             result = hbk_download(d);
             if (result < 0) {
@@ -615,7 +671,7 @@ static int hbk_decode(hbk_vd_decoder* d)
                 return hbk_io_error(d);
             }
             d->draining = 1;
-            result = avcodec_send_packet(d->codec, NULL);
+            result = hbk_send(d, NULL);
             if (result < 0 && result != AVERROR_EOF) {
                 return result;
             }
@@ -629,7 +685,7 @@ static int hbk_decode(hbk_vd_decoder* d)
         }
 
         if (d->packet->stream_index == d->stream) {
-            result = avcodec_send_packet(d->codec, d->packet);
+            result = hbk_send(d, d->packet);
         }
         av_packet_unref(d->packet);
         if (result < 0 && ++d->bad_packets >= HBK_MAX_BAD_PACKETS) {
@@ -755,6 +811,9 @@ static int hbk_seek_to(hbk_vd_decoder* decoder, int64_t time)
     }
     if (decoder->codec != NULL) {
         avcodec_flush_buffers(decoder->codec);
+    }
+    if (decoder->system != NULL) {
+        hbk_system_flush(decoder->system);
     }
     av_frame_unref(decoder->frame);
     av_frame_unref(decoder->held);

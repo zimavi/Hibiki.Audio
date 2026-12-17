@@ -86,7 +86,9 @@ build, with the -hbkv names and ABI major versions (avcodec 63, avformat 63, avu
 inside libavcodec-hbkv can be changed only by rebuilding that library.
 
 The codecs were chosen because their licensors offer them royalty-free (VP8, VP9, Theora, AV1); H.264, HEVC and other
-codecs whose patent pools charge for distribution are left out. That is not a guarantee that no third party holds
+codecs whose patent pools charge for distribution are left out. On Windows the wrapper can hand H.264 and HEVC to the
+decoders Windows itself has (Media Foundation); no such decoder is in the package, only FFmpeg's two bitstream filters
+that rewrite their framing (h264_mp4toannexb, hevc_mp4toannexb). That is not a guarantee that no third party holds
 patents that read on them, and it is for whoever distributes the libraries to judge.
 
 ## miniaudio

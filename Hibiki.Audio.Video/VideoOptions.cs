@@ -18,6 +18,13 @@ public sealed class VideoOptions
     /// </summary>
     public bool HardwareDecoding { get; init; }
 
+    /// <summary>
+    /// Also shows H.264 and HEVC, with the operating system's own decoders, where it has them (see
+    /// <see cref="VideoSupport.DecoderFor"/>): Windows only so far. They run on the processor, whatever
+    /// <see cref="HardwareDecoding"/> says.
+    /// </summary>
+    public bool SystemCodecs { get; init; }
+
     /// <summary>How many decoded pictures wait for the clock. Each takes Width * Height * 4 bytes.</summary>
     public int QueueLength { get; init; } = 6;
 }

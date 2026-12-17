@@ -345,6 +345,47 @@ public sealed class VideoTests
         Assert.False(oneWay.Info.UsesHardware);
     }
 
+    [Theory]
+    [InlineData("h264-bframes.mp4", "h264")]
+    [InlineData("hevc.mp4", "hevc")]
+    public void The_systems_decoders_show_what_this_build_cannot_when_asked(string clip, string codec)
+    {
+        var asked = new VideoOptions { SystemCodecs = true };
+        Assert.Null(Probe(File_(clip)));
+        if (VideoSupport.DecoderFor(codec) != VideoDecoderKind.System)
+        {
+            Assert.Null(VideoProbe.Probe(File_(clip), asked, Cancel));
+            Assert.Skip($"This system has no {codec} decoder.");
+        }
+
+        using var stream = File.OpenRead(Clip(clip));
+        var info = VideoProbe.Probe(VideoSource.FromStream(stream, leaveOpen: true), asked, Cancel);
+        Assert.Equal((codec, 320, 180), (info!.Codec, info.Width, info.Height));
+
+        var clock = new Clock();
+        using var decoder = Open(clip, clock, asked);
+        using (var frame = Next(decoder))
+            Assert.True(IsRed(frame));
+
+        clock.Now = TimeSpan.FromSeconds(0.7);
+        decoder.Seek(clock.Now);
+        using var later = Next(decoder);
+        Assert.Equal(TimeSpan.FromSeconds(0.7), later.Time);
+        Assert.True(IsBlue(later));
+    }
+
+    [Fact]
+    public void Ten_bit_H264_is_refused_and_not_given_to_the_systems_decoder()
+        => Assert.Null(VideoProbe.Probe(File_("h264-10bit.mp4"), new VideoOptions { SystemCodecs = true }, Cancel));
+
+    [Fact]
+    public void Each_codec_has_the_decoder_it_should()
+    {
+        Assert.Equal(VideoDecoderKind.Bundled, VideoSupport.DecoderFor("vp9"));
+        Assert.Equal(VideoDecoderKind.None, VideoSupport.DecoderFor("no-such-codec"));
+        Assert.NotEqual(VideoDecoderKind.Bundled, VideoSupport.DecoderFor("h264"));
+    }
+
     [Fact]
     public void A_source_without_video_cannot_be_opened()
     {
