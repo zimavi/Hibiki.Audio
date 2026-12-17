@@ -211,7 +211,8 @@ EOF
     for name in "${hwaccels[@]}"; do
         grep -q "#define CONFIG_$(upper "$name")_HWACCEL 1" config_components.h || fail "hardware decoder $name is missing"
     done
-    for name in "${bsfs[@]}"; do
+    # macOS has bash 3.2, where an empty array is unbound under set -u.
+    for name in ${bsfs[@]+"${bsfs[@]}"}; do
         grep -q "#define CONFIG_$(upper "$name")_BSF 1" config_components.h || fail "bitstream filter $name is missing"
     done
 
