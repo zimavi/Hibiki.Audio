@@ -20,8 +20,8 @@ public sealed class VideoOptions
 
     /// <summary>
     /// Also shows H.264 and HEVC, with the operating system's own decoders, where it has them (see
-    /// <see cref="VideoSupport.DecoderFor"/>): Windows only so far. They run on the processor, whatever
-    /// <see cref="HardwareDecoding"/> says.
+    /// <see cref="VideoSupport.DecoderFor"/>): Windows and macOS. <see cref="HardwareDecoding"/> does not apply to them:
+    /// Windows's run on the processor, and macOS chooses for itself.
     /// </summary>
     public bool SystemCodecs { get; init; }
 

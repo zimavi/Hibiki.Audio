@@ -52,9 +52,10 @@ macOS (not on Linux); where that cannot be had it falls back to software, and `V
 Drawing the frames is up to the application.
 
 The package ships no H.264 or HEVC decoder. With `VideoOptions.SystemCodecs` it uses the operating system's own where
-there is one, on Windows only so far: H.264 is part of Windows (not the N editions without the Media Feature Pack),
-HEVC needs the "HEVC Video Extensions" from the Microsoft Store. `VideoSupport.DecoderFor("hevc")` says who would
-decode a codec. The system's decoders are narrower than FFmpeg's (10-bit H.264, for one, is refused).
+there is one. Both are part of macOS. On Windows H.264 is built in (not in the N editions without the Media Feature
+Pack) and HEVC needs the "HEVC Video Extensions" from the Microsoft Store. Linux has none. `VideoSupport.DecoderFor("hevc")` says who would
+decode a codec. Only 8-bit 4:2:0 H.264 and HEVC Main and Main 10 are shown; other profiles, 10-bit H.264 among them,
+are refused.
 
 ```csharp
 using Hibiki.Audio.Video;

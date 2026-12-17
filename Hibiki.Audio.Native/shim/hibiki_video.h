@@ -72,7 +72,7 @@ HBK_VD_API const char* hbk_vd_ffmpeg_version(void);
 HBK_VD_API void hbk_vd_error_string(int32_t result, char* buffer, int32_t capacity);
 
 /* Who decodes a codec, by FFmpeg's name for it ("h264", "hevc", "vp9"): this build, the system (H.264 and HEVC on
-   Windows, where it has the decoders), or nothing. The system's is used only when a source is opened with
+   Windows, where it has the decoders, and on macOS), or nothing. The system's is used only when a source is opened with
    HBK_VD_SYSTEM_CODECS, and it may still refuse a particular video. */
 HBK_VD_API int32_t hbk_vd_decoder_for(const char* codec);
 
