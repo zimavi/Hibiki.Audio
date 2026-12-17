@@ -2,8 +2,8 @@
 # Builds Hibiki's second FFmpeg, the one for video (avutil, avcodec, avformat, swscale), whose libraries are named
 # -hbkv so that they can sit beside the audio ones (-hibiki, scripts/build-ffmpeg.sh) in one process: demuxers for
 # WebM/Matroska, MP4 and Ogg, decoders for VP8, VP9, Theora and AV1 (the last through dav1d, built here and linked in
-# statically), LGPL 2.1 or later, no network, no H.264 or HEVC decoder (on win-x64 the wrapper hands those to Windows's
-# own, shim/hbk_system_mf.c). Then the hibiki_video wrapper over it, and runs the wrapper's tests (and
+# statically), LGPL 2.1 or later, no network, no H.264 or HEVC decoder (the wrapper hands those to the system's own on
+# win-x64, shim/hbk_system_mf.c, and osx-arm64, shim/hbk_system_vt.c). Then the hibiki_video wrapper over it, and runs the wrapper's tests (and
 # a test that loads it together with the audio wrapper, if the audio libraries have been built too). On Linux, WSL
 # included, it builds for linux-x64 and, cross-compiling with mingw-w64, win-x64 (those tests run only under WSL). On an
 # Apple Silicon Mac it builds osx-arm64, for macOS 15 and later.
@@ -35,8 +35,8 @@ parsers=(vp8 vp9 av1)
 # Hardware decoding is the system's own, Direct3D 11 on Windows and VideoToolbox on macOS; Linux has none. FFmpeg's AV1
 # decoder is one only the hardware can run, so it is built next to dav1d, which stays the processor's.
 hwaccels=()
-# H.264 and HEVC are decoded by the system (Windows so far), which wants them with start codes; these filters only
-# rewrite the framing.
+# H.264 and HEVC are decoded by the system (Windows and macOS). Windows's decoders want them with start codes, which
+# these filters put in; they only rewrite the framing.
 bsfs=()
 system_sources=()
 system_libraries=()
@@ -182,6 +182,8 @@ EOF
             # So that the libraries find each other in the folder they are in.
             options+=(--enable-pthreads --install-name-dir=@loader_path --enable-videotoolbox --enable-decoder=av1)
             hwaccels=(vp9_videotoolbox av1_videotoolbox)
+            system_sources=("$root/Hibiki.Audio.Native/shim/hbk_system_vt.c")
+            system_libraries=(-framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation)
             ;;
     esac
     if [ ${#hwaccels[@]} -gt 0 ]; then
@@ -286,7 +288,8 @@ EOF
             ;;
         osx-arm64)
             clang "${flags[@]}" -dynamiclib -fvisibility=hidden -Wl,-x -install_name @rpath/libhibiki_video.dylib \
-                "$native/shim/hibiki_video.c" -o "$target/libhibiki_video.dylib" "${ffmpeg[@]}"
+                "$native/shim/hibiki_video.c" "${system_sources[@]}" -o "$target/libhibiki_video.dylib" "${ffmpeg[@]}" \
+                "${system_libraries[@]}"
             for library in "$target"/*.dylib; do
                 # The first line is the file, the second the library's own name; the rest is what it needs.
                 otool -L "$library" | tail -n +3 | awk '{print $1}' |

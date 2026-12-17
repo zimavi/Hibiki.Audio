@@ -2,7 +2,7 @@
  * The operating system's own video decoders, for the codecs Hibiki's FFmpeg does not include (H.264 and HEVC). It is
  * used in the place of an FFmpeg decoder and behaves like one: a packet goes in when receive asks for more, pictures
  * come out in the order they are shown, a NULL packet says there is no more input. Windows has it (Media Foundation,
- * hbk_system_mf.c); elsewhere there is none.
+ * hbk_system_mf.c) and macOS (VideoToolbox, hbk_system_vt.c); Linux has none.
  */
 #ifndef HBK_SYSTEM_H
 #define HBK_SYSTEM_H
@@ -11,7 +11,7 @@
 
 typedef struct hbk_system hbk_system;
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 
 /* Whether the system has a decoder for the codec. A decoder found may still refuse a particular video. */
 int hbk_system_has(enum AVCodecID id);
@@ -19,7 +19,7 @@ int hbk_system_has(enum AVCodecID id);
 /* time_base is the unit of the packets' time stamps, and of the pictures'. */
 int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, hbk_system** out);
 
-/* 0 or a negative FFmpeg error. Takes the packet's data, as avcodec_send_packet does not: it is left blank. */
+/* 0 or a negative FFmpeg error. The packet's data may be taken, as avcodec_send_packet does not: unref it afterwards. */
 int hbk_system_send(hbk_system* system, AVPacket* packet);
 
 /* 0 with a picture, AVERROR(EAGAIN) for more input, AVERROR_EOF, or an error. */

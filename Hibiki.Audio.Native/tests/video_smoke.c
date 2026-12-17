@@ -451,7 +451,7 @@ int main(int argc, char** argv)
     check_system_codec("h264-bframes.mp4", "h264");
     check_system_codec("hevc.mp4", "hevc");
     {
-        /* Refused at once. Were it given to the decoder, Windows's would never come back. */
+        /* Refused at once. Were it given to Windows's decoder, that would never come back. */
         char path[512];
         hbk_vd_decoder* d = NULL;
         path_of(path, sizeof path, "h264-10bit.mp4");

@@ -37,7 +37,7 @@
     <None Include="source/configure-*.txt" Pack="true" PackagePath="source/" />
     <None Include="source/ffmpeg-9.0.3.tar.xz;source/dav1d-1.5.5.tar.xz" Pack="true" PackagePath="source/" />
     <None Include="../../scripts/build-ffmpeg-video.sh" Pack="true" PackagePath="source/scripts/" />
-    <None Include="../shim/hibiki_video.c;../shim/hibiki_video.h;../shim/hbk_system.h;../shim/hbk_system_mf.c" Pack="true" PackagePath="source/Hibiki.Audio.Native/shim/" />
+    <None Include="../shim/hibiki_video.c;../shim/hibiki_video.h;../shim/hbk_system.h;../shim/hbk_system_mf.c;../shim/hbk_system_vt.c" Pack="true" PackagePath="source/Hibiki.Audio.Native/shim/" />
     <None Include="../tests/video_smoke.c;../tests/coexist_smoke.c" Pack="true" PackagePath="source/Hibiki.Audio.Native/tests/" />
     <None Include="../tests/fixtures/video/*" Pack="true" PackagePath="source/Hibiki.Audio.Native/tests/fixtures/video/" />
   </ItemGroup>

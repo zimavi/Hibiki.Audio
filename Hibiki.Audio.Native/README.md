@@ -107,9 +107,10 @@ that: through the wrapper of each build, only that build opens what it has (WAV 
 one). It has demuxers for WebM/Matroska, MP4 and Ogg, decoders for VP8, VP9, Theora and AV1 (dav1d 1.5.5, built by the
 script and linked in statically; FFmpeg's own AV1 decoder, which only works with hardware, is built on Windows and macOS
 next to it), the system's hardware decoding for VP9 and AV1 (Direct3D 11 on Windows, VideoToolbox on macOS; none on Linux,
-where VAAPI would make libva a requirement for the whole library), and swscale; on win-x64 also the two filters that put
-H.264 and HEVC into the framing Windows's decoders want (`shim/hbk_system_mf.c`, used with `HBK_VD_SYSTEM_CODECS`;
-Media Foundation is loaded when first wanted, so the library also loads without it); no audio decoders and no network. The audio build is not touched. It is in the package `Hibiki.Audio.Video.Native`, about 8.5 MB unpacked on
+where VAAPI would make libva a requirement for the whole library), and swscale; with `HBK_VD_SYSTEM_CODECS`, H.264 and
+HEVC go to the system's decoders (`shim/hbk_system_mf.c` on Windows, which needs the two filters in its build that
+put in start codes, and loads Media Foundation when first wanted, so the library also loads without it;
+`shim/hbk_system_vt.c` on macOS); no audio decoders and no network. The audio build is not touched. It is in the package `Hibiki.Audio.Video.Native`, about 8.5 MB unpacked on
 Linux, most of it dav1d inside avcodec.
 
 Needs what the audio build needs, and meson and ninja for dav1d (`apt install meson ninja-build`, `brew install meson
