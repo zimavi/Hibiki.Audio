@@ -30,6 +30,17 @@ run "${tone[@]}" -filter_complex "$source,$tv[v]" -map '[v]' -map 0:a "${tags[@]
 # H.264, which this build has no decoder for: what a music video from most places is.
 run -filter_complex "$source,$tv" "${tags[@]}" -c:v libx264 -g 100 -an h264.mp4
 
+# H.264 and HEVC with B-frames, for the system's decoders: 320x180, as they have a smallest size and 180 lines are not a
+# whole number of their blocks, so the picture has to be cut out of a larger one.
+system='color=c=red:s=320x180:r=10:d=0.5[a];color=c=blue:s=320x180:r=10:d=0.5[b];color=c=white:s=16x16:r=10:d=1[q];'
+system+='[a][b]concat=n=2:v=1:a=0[bg];[bg][q]overlay=x=mod(n*16\,304):y=0'
+run -filter_complex "$system,$tv" "${tags[@]}" -c:v libx264 -g 100 -bf 2 -x264-params b-adapt=0 -an h264-bframes.mp4
+run -filter_complex "$system,$tv" "${tags[@]}" -c:v libx265 -x265-params keyint=100:bframes=2:b-adapt=0:log-level=error \
+    -tag:v hvc1 -an hevc.mp4
+
+# 10 bit H.264, which the system's decoder must never be given.
+run -filter_complex "$system,format=yuv420p10le" -c:v libx264 -g 100 -an h264-10bit.mp4
+
 # 720 lines, made in BT.709 but not tagged: that is what the decoder has to guess.
 run -filter_complex "color=c=red:s=1280x720:r=5:d=0.4,$tv,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown" \
     -c:v libvpx-vp9 -b:v 200k -g 100 -an vp9-hd.webm

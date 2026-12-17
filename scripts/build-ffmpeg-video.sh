@@ -2,7 +2,8 @@
 # Builds Hibiki's second FFmpeg, the one for video (avutil, avcodec, avformat, swscale), whose libraries are named
 # -hbkv so that they can sit beside the audio ones (-hibiki, scripts/build-ffmpeg.sh) in one process: demuxers for
 # WebM/Matroska, MP4 and Ogg, decoders for VP8, VP9, Theora and AV1 (the last through dav1d, built here and linked in
-# statically), LGPL 2.1 or later, no network. Then the hibiki_video wrapper over it, and runs the wrapper's tests (and
+# statically), LGPL 2.1 or later, no network, no H.264 or HEVC decoder (on win-x64 the wrapper hands those to Windows's
+# own, shim/hbk_system_mf.c). Then the hibiki_video wrapper over it, and runs the wrapper's tests (and
 # a test that loads it together with the audio wrapper, if the audio libraries have been built too). On Linux, WSL
 # included, it builds for linux-x64 and, cross-compiling with mingw-w64, win-x64 (those tests run only under WSL). On an
 # Apple Silicon Mac it builds osx-arm64, for macOS 15 and later.
@@ -34,6 +35,11 @@ parsers=(vp8 vp9 av1)
 # Hardware decoding is the system's own, Direct3D 11 on Windows and VideoToolbox on macOS; Linux has none. FFmpeg's AV1
 # decoder is one only the hardware can run, so it is built next to dav1d, which stays the processor's.
 hwaccels=()
+# H.264 and HEVC are decoded by the system (Windows so far), which wants them with start codes; these filters only
+# rewrite the framing.
+bsfs=()
+system_sources=()
+system_libraries=()
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="${HIBIKI_FFMPEG_WORK:-$HOME/.cache/hibiki-ffmpeg}"
@@ -108,6 +114,10 @@ for rid in "${targets[@]}"; do
     rm -rf "$dav1d_build" "$dav1d_install" "$build" "$install"
     mkdir -p "$build"
 
+    hwaccels=()
+    bsfs=()
+    system_sources=()
+    system_libraries=()
     case $rid in
         osx-arm64) export MACOSX_DEPLOYMENT_TARGET=15.0 ;; # read by the compiler and the linker, here and for dav1d and the wrapper below
     esac
@@ -163,6 +173,10 @@ EOF
                 --enable-d3d11va --enable-decoder=av1
             )
             hwaccels=(vp9_d3d11va vp9_d3d11va2 av1_d3d11va av1_d3d11va2)
+            bsfs=(h264_mp4toannexb hevc_mp4toannexb)
+            options+=("--enable-bsf=$(join "${bsfs[@]}")")
+            system_sources=("$root/Hibiki.Audio.Native/shim/hbk_system_mf.c")
+            system_libraries=(-lmfuuid -lole32)
             ;;
         osx-arm64)
             # So that the libraries find each other in the folder they are in.
@@ -196,6 +210,10 @@ EOF
     done
     for name in "${hwaccels[@]}"; do
         grep -q "#define CONFIG_$(upper "$name")_HWACCEL 1" config_components.h || fail "hardware decoder $name is missing"
+    done
+    # macOS has bash 3.2, where an empty array is unbound under set -u.
+    for name in ${bsfs[@]+"${bsfs[@]}"}; do
+        grep -q "#define CONFIG_$(upper "$name")_BSF 1" config_components.h || fail "bitstream filter $name is missing"
     done
 
     make -j"$(getconf _NPROCESSORS_ONLN)"
@@ -291,7 +309,10 @@ EOF
             ;;
         win-x64)
             x86_64-w64-mingw32-gcc "${flags[@]}" -shared -s -static-libgcc "$native/shim/hibiki_video.c" \
-                -o "$target/hibiki_video.dll" "${ffmpeg[@]}"
+                "${system_sources[@]}" -o "$target/hibiki_video.dll" "${ffmpeg[@]}" "${system_libraries[@]}"
+            # A Windows without Media Foundation (the N editions) must still load it.
+            x86_64-w64-mingw32-objdump -p "$target/hibiki_video.dll" | grep -i 'DLL Name: mf' &&
+                fail "hibiki_video.dll needs Media Foundation to load"
             x86_64-w64-mingw32-gcc "${flags[@]}" -static-libgcc "$native/tests/video_smoke.c" \
                 -o "$test/video_smoke.exe" "$target/hibiki_video.dll"
             x86_64-w64-mingw32-gcc "${flags[@]}" -static-libgcc "$native/tests/coexist_smoke.c" \

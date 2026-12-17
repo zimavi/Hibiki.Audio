@@ -8,18 +8,25 @@ public static class VideoProbe
     /// <summary>
     /// The video of the source, or null when it has none this build can decode: no video stream, only cover pictures, a codec
     /// such as H.264 that is not included, or not a media file at all. A stream is left open, and rewound if it can seek.
+    /// <see cref="VideoOptions.SystemCodecs"/> is the one option that changes the answer.
     /// </summary>
     /// <exception cref="FileNotFoundException">There is no such file.</exception>
     /// <exception cref="IOException">The source cannot be read.</exception>
     /// <exception cref="VideoException">The native library is missing or does not match.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled; takes effect at the next read.</exception>
     public static VideoInfo? Probe(VideoSource source, CancellationToken cancellationToken = default)
+        => Probe(source, new VideoOptions(), cancellationToken);
+
+    /// <inheritdoc cref="Probe(VideoSource, CancellationToken)"/>
+    public static VideoInfo? Probe(VideoSource source, VideoOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(options);
         var stream = source.Stream;
         var start = stream is { CanSeek: true } ? stream.Position : 0;
 
-        var result = VideoNative.Open(source, 0, 0, false, cancellationToken, out var handle, out var input);
+        var result = VideoNative.Open(source, 0, 0, options.SystemCodecs ? NativeMethods.SystemCodecs : 0, cancellationToken,
+            out var handle, out var input);
         try
         {
             if (result == 0)

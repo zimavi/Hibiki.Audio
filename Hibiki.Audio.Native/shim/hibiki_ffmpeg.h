@@ -25,7 +25,7 @@ extern "C" {
 #endif
 
 /* Changes whenever anything below changes incompatibly. The managed side refuses a library that disagrees. */
-#define HBK_FF_ABI_VERSION 3
+#define HBK_FF_ABI_VERSION 4
 
 #define HBK_FF_CODEC_CAPACITY 32
 
@@ -48,6 +48,9 @@ HBK_FF_API int32_t hbk_ff_abi_version(void);
 HBK_FF_API const char* hbk_ff_ffmpeg_version(void);
 
 HBK_FF_API void hbk_ff_error_string(int32_t result, char* buffer, int32_t capacity);
+
+/* 1 when this build decodes the codec, by FFmpeg's name for it ("aac", "flac", "pcm_s16le"), else 0. */
+HBK_FF_API int32_t hbk_ff_has_decoder(const char* codec);
 
 /* Opens the first-choice audio stream of a local file. Conversion to the output rate and channels follows FFmpeg's
    defaults, except that mono goes to both sides of stereo at full level.

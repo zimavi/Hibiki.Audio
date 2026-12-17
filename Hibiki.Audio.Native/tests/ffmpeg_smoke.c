@@ -254,6 +254,13 @@ static void refused(void)
     hbk_ff_close(NULL);
 }
 
+static void codecs(void)
+{
+    CHECK(hbk_ff_has_decoder("aac") == 1 && hbk_ff_has_decoder("flac") == 1 && hbk_ff_has_decoder("mp3") == 1);
+    CHECK(hbk_ff_has_decoder("eac3") == 0 && hbk_ff_has_decoder("h264") == 0);
+    CHECK(hbk_ff_has_decoder("no-such-codec") == 0 && hbk_ff_has_decoder(NULL) == 0);
+}
+
 int main(void)
 {
     CHECK(hbk_ff_abi_version() == HBK_FF_ABI_VERSION);
@@ -263,6 +270,7 @@ int main(void)
     channels();
     resampled();
     refused();
+    codecs();
 
     printf(failures == 0 ? "All checks passed.\n" : "%d checks failed.\n", failures);
     return failures == 0 ? 0 : 1;

@@ -1,0 +1,65 @@
+/*
+ * The operating system's own video decoders, for the codecs Hibiki's FFmpeg does not include (H.264 and HEVC). It is
+ * used in the place of an FFmpeg decoder and behaves like one: a packet goes in when receive asks for more, pictures
+ * come out in the order they are shown, a NULL packet says there is no more input. Windows has it (Media Foundation,
+ * hbk_system_mf.c); elsewhere there is none.
+ */
+#ifndef HBK_SYSTEM_H
+#define HBK_SYSTEM_H
+
+#include <libavcodec/avcodec.h>
+
+typedef struct hbk_system hbk_system;
+
+#if defined(_WIN32)
+
+/* Whether the system has a decoder for the codec. A decoder found may still refuse a particular video. */
+int hbk_system_has(enum AVCodecID id);
+
+/* time_base is the unit of the packets' time stamps, and of the pictures'. */
+int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, hbk_system** out);
+
+/* 0 or a negative FFmpeg error. Takes the packet's data, as avcodec_send_packet does not: it is left blank. */
+int hbk_system_send(hbk_system* system, AVPacket* packet);
+
+/* 0 with a picture, AVERROR(EAGAIN) for more input, AVERROR_EOF, or an error. */
+int hbk_system_receive(hbk_system* system, AVFrame* frame);
+
+void hbk_system_flush(hbk_system* system);
+
+/* NULL, and a pointer to NULL, are allowed. */
+void hbk_system_close(hbk_system** system);
+
+#else
+
+static inline int hbk_system_has(enum AVCodecID id) { (void)id; return 0; }
+
+static inline int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, hbk_system** out)
+{
+    (void)parameters;
+    (void)time_base;
+    (void)out;
+    return AVERROR_DECODER_NOT_FOUND;
+}
+
+static inline int hbk_system_send(hbk_system* system, AVPacket* packet)
+{
+    (void)system;
+    (void)packet;
+    return AVERROR_BUG;
+}
+
+static inline int hbk_system_receive(hbk_system* system, AVFrame* frame)
+{
+    (void)system;
+    (void)frame;
+    return AVERROR_BUG;
+}
+
+static inline void hbk_system_flush(hbk_system* system) { (void)system; }
+
+static inline void hbk_system_close(hbk_system** system) { (void)system; }
+
+#endif
+
+#endif

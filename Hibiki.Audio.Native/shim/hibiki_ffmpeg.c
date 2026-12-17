@@ -70,6 +70,12 @@ const char* hbk_ff_ffmpeg_version(void)
     return av_version_info();
 }
 
+int32_t hbk_ff_has_decoder(const char* codec)
+{
+    const AVCodecDescriptor* descriptor = codec != NULL ? avcodec_descriptor_get_by_name(codec) : NULL;
+    return descriptor != NULL && avcodec_find_decoder(descriptor->id) != NULL;
+}
+
 void hbk_ff_error_string(int32_t result, char* buffer, int32_t capacity)
 {
     if (buffer != NULL && capacity > 0) {

@@ -61,7 +61,7 @@ static int read_picture(hbk_vd_decoder* d, picture* p)
 }
 
 /* Reads to the end, checking each picture: red before half a second, blue after, times in order, a tenth of a second each. */
-static void check_whole_clip(const char* name, const char* codec, int32_t width, int32_t height, int32_t hardware)
+static void check_whole_clip(const char* name, const char* codec, int32_t width, int32_t height, int32_t flags)
 {
     char path[512];
     hbk_vd_decoder* d = NULL;
@@ -72,7 +72,7 @@ static void check_whole_clip(const char* name, const char* codec, int32_t width,
     int result;
 
     path_of(path, sizeof path, name);
-    result = hbk_vd_open_file(path, 0, 0, hardware, NULL, &d);
+    result = hbk_vd_open_file(path, 0, 0, flags, NULL, &d);
     if (result < 0) {
         char message[128];
         hbk_vd_error_string(result, message, sizeof message);
@@ -85,7 +85,7 @@ static void check_whole_clip(const char* name, const char* codec, int32_t width,
            (int)info.frame_rate_num, (int)info.frame_rate_den, (long long)info.duration, (int)info.can_seek,
            info.hardware ? "by the hardware" : "by the processor");
     CHECK(strcmp(info.codec, codec) == 0);
-    CHECK(hardware || !info.hardware);
+    CHECK((flags & HBK_VD_HARDWARE) != 0 || !info.hardware);
     CHECK(info.width == width && info.height == height && info.source_width == width && info.source_height == height);
     CHECK(info.frame_rate_num == 10 && info.frame_rate_den == 1);
     CHECK(info.pixel_aspect_num == 1 && info.pixel_aspect_den == 1);
@@ -111,7 +111,7 @@ static void check_whole_clip(const char* name, const char* codec, int32_t width,
     hbk_vd_close(d);
 }
 
-static void check_seeking(const char* name, int32_t hardware)
+static void check_seeking(const char* name, int32_t flags)
 {
     char path[512];
     hbk_vd_decoder* d = NULL;
@@ -119,7 +119,7 @@ static void check_seeking(const char* name, int32_t hardware)
     picture p;
 
     path_of(path, sizeof path, name);
-    CHECK(hbk_vd_open_file(path, 0, 0, hardware, NULL, &d) == 0);
+    CHECK(hbk_vd_open_file(path, 0, 0, flags, NULL, &d) == 0);
     if (d == NULL) {
         return;
     }
@@ -238,6 +238,27 @@ static void check_hardware(void)
         free(p.pixels);
         hbk_vd_close(d);
     }
+}
+
+/* H.264 and HEVC are the system's to decode: nothing without asking for it, and nothing where it has no decoder. */
+static void check_system_codec(const char* name, const char* codec)
+{
+    char path[512];
+    hbk_vd_decoder* d = NULL;
+    const int32_t who = hbk_vd_decoder_for(codec);
+
+    path_of(path, sizeof path, name);
+    CHECK(who != HBK_VD_DECODER_BUNDLED);
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    if (who != HBK_VD_DECODER_SYSTEM) {
+        printf("%s: the system has no decoder, not tested\n", name);
+        CHECK(hbk_vd_open_file(path, 0, 0, HBK_VD_SYSTEM_CODECS, NULL, &d) == HBK_VD_NO_VIDEO);
+        return;
+    }
+    check_whole_clip(name, codec, 320, 180, HBK_VD_SYSTEM_CODECS);
+    check_seeking(name, HBK_VD_SYSTEM_CODECS);
+    /* The hardware is not the system decoder's to be asked for, and asking does no harm. */
+    check_whole_clip(name, codec, 320, 180, HBK_VD_SYSTEM_CODECS | HBK_VD_HARDWARE);
 }
 
 /* A file with only sound and a cover picture has no video; neither has a file of another kind. */
@@ -423,6 +444,19 @@ int main(int argc, char** argv)
     check_size_limit();
     check_untagged_colours();
     check_no_video();
+    CHECK(hbk_vd_decoder_for("vp9") == HBK_VD_DECODER_BUNDLED);
+    CHECK(hbk_vd_decoder_for("av1") == HBK_VD_DECODER_BUNDLED);
+    CHECK(hbk_vd_decoder_for("no-such-codec") == HBK_VD_DECODER_NONE);
+    CHECK(hbk_vd_decoder_for(NULL) == HBK_VD_DECODER_NONE);
+    check_system_codec("h264-bframes.mp4", "h264");
+    check_system_codec("hevc.mp4", "hevc");
+    {
+        /* Refused at once. Were it given to the decoder, Windows's would never come back. */
+        char path[512];
+        hbk_vd_decoder* d = NULL;
+        path_of(path, sizeof path, "h264-10bit.mp4");
+        CHECK(hbk_vd_open_file(path, 0, 0, HBK_VD_SYSTEM_CODECS, NULL, &d) == HBK_VD_NO_VIDEO);
+    }
     check_stream(1);
     check_stream(0);
     check_cancel();

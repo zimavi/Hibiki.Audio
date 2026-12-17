@@ -37,6 +37,13 @@ public sealed class FFmpegDecoderBackend : IAudioDecoderBackend
         }
     }
 
+    /// <summary>Whether this build of FFmpeg decodes a codec, by FFmpeg's name for it, such as "aac" or "eac3".</summary>
+    public bool CanDecode(string codec)
+    {
+        ArgumentNullException.ThrowIfNull(codec);
+        return NativeMethods.HasDecoder(codec) != 0;
+    }
+
     /// <exception cref="FileNotFoundException">There is no such file.</exception>
     /// <exception cref="IOException">
     /// The file or stream cannot be read or is not audio FFmpeg understands. What a stream threw is the inner exception.

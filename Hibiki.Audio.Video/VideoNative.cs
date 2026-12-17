@@ -27,7 +27,7 @@ internal static unsafe class VideoNative
     /// Opens the source and returns FFmpeg's result; on 0 the handle is live. A stream source comes with its input, which the
     /// caller must Release or Close after closing the handle.
     /// </summary>
-    public static int Open(VideoSource source, int maxWidth, int maxHeight, bool hardware, CancellationToken cancellationToken,
+    public static int Open(VideoSource source, int maxWidth, int maxHeight, int flags, CancellationToken cancellationToken,
         out DecoderHandle handle, out StreamInput? input)
     {
         EnsureLoaded();
@@ -44,11 +44,11 @@ internal static unsafe class VideoNative
         {
             input = new StreamInput(stream, source.LeaveOpen);
             var native = input.Describe();
-            result = NativeMethods.OpenStream(&native, maxWidth, maxHeight, hardware ? 1 : 0, cancel, out handle);
+            result = NativeMethods.OpenStream(&native, maxWidth, maxHeight, flags, cancel, out handle);
         }
         else
         {
-            result = NativeMethods.OpenFile(source.Path!, maxWidth, maxHeight, hardware ? 1 : 0, cancel, out handle);
+            result = NativeMethods.OpenFile(source.Path!, maxWidth, maxHeight, flags, cancel, out handle);
         }
 
         // Whether or not the open got through, it is not wanted any more.
@@ -61,6 +61,9 @@ internal static unsafe class VideoNative
 
         return result;
     }
+
+    public static int Flags(VideoOptions options)
+        => (options.HardwareDecoding ? NativeMethods.Hardware : 0) | (options.SystemCodecs ? NativeMethods.SystemCodecs : 0);
 
     public static Exception Failure(int result, VideoSource source, StreamInput? input)
     {

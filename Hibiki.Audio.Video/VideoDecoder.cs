@@ -84,7 +84,8 @@ public sealed unsafe class VideoDecoder : IDisposable
         // The native side limits only when it has both; a side left at 0 is one that does not limit.
         var limited = options.MaxWidth > 0 || options.MaxHeight > 0;
         var result = VideoNative.Open(source, limited && options.MaxWidth == 0 ? int.MaxValue : options.MaxWidth,
-            limited && options.MaxHeight == 0 ? int.MaxValue : options.MaxHeight, options.HardwareDecoding, cancellationToken, out var handle, out var input);
+            limited && options.MaxHeight == 0 ? int.MaxValue : options.MaxHeight, VideoNative.Flags(options), cancellationToken,
+            out var handle, out var input);
         if (result != 0)
         {
             handle.Dispose();

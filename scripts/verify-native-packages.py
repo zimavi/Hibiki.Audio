@@ -35,6 +35,8 @@ for component in ("FFmpeg", "Miniaudio", "Stretch", "Video"):
                          "source/scripts/build-ffmpeg-video.sh",
                          "source/Hibiki.Audio.Native/shim/hibiki_video.c",
                          "source/Hibiki.Audio.Native/shim/hibiki_video.h",
+                         "source/Hibiki.Audio.Native/shim/hbk_system.h",
+                         "source/Hibiki.Audio.Native/shim/hbk_system_mf.c",
                          "source/Hibiki.Audio.Native/tests/video_smoke.c",
                          "source/Hibiki.Audio.Native/tests/coexist_smoke.c",
                          "source/Hibiki.Audio.Native/tests/fixtures/video/make-fixtures.sh"}
