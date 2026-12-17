@@ -77,6 +77,16 @@ public sealed class FFmpegDecoderTests : IDisposable
     }
 
     [Fact]
+    public void The_backend_says_what_it_decodes()
+    {
+        var backend = FFmpegDecoderBackend.Create();
+        Assert.True(backend.CanDecode("aac"));
+        Assert.True(backend.CanDecode("pcm_s16le"));
+        Assert.False(backend.CanDecode("eac3"));
+        Assert.False(backend.CanDecode("no-such-codec"));
+    }
+
+    [Fact]
     public void What_cannot_be_opened_says_why()
     {
         var backend = FFmpegDecoderBackend.Create();
