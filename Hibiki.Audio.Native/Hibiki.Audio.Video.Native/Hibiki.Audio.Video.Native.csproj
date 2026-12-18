@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Carries Hibiki's video FFmpeg (the libraries named -hbkv, with dav1d inside libavcodec) and the wrapper under
-       runtimes/<rid>/native. scripts/build-ffmpeg-video.sh fills that folder (it is git-ignored); anything that
+       runtimes/<rid>/native, and on Linux four more wrappers (hibiki_video_av60 to av63) for a user's FFmpeg 6.1 to 9,
+       which has no libraries of its own here. scripts/build-ffmpeg-video.sh fills that folder (it is git-ignored); anything that
        references this project gets the files in its output. Beside the audio FFmpeg, not instead of it. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
@@ -18,6 +19,10 @@
                           runtimes/win-x64/native/avutil-hbkv-61.dll;
                           runtimes/win-x64/native/swscale-hbkv-10.dll;
                           runtimes/linux-x64/native/libhibiki_video.so;
+                          runtimes/linux-x64/native/libhibiki_video_av60.so;
+                          runtimes/linux-x64/native/libhibiki_video_av61.so;
+                          runtimes/linux-x64/native/libhibiki_video_av62.so;
+                          runtimes/linux-x64/native/libhibiki_video_av63.so;
                           runtimes/linux-x64/native/libavcodec-hbkv.so.63;
                           runtimes/linux-x64/native/libavformat-hbkv.so.63;
                           runtimes/linux-x64/native/libavutil-hbkv.so.61;
@@ -36,7 +41,7 @@
     <None Include="source/COPYING.dav1d" Pack="true" PackagePath="licenses/dav1d/" />
     <None Include="source/configure-*.txt" Pack="true" PackagePath="source/" />
     <None Include="source/ffmpeg-9.0.3.tar.xz;source/dav1d-1.5.5.tar.xz" Pack="true" PackagePath="source/" />
-    <None Include="../../scripts/build-ffmpeg-video.sh" Pack="true" PackagePath="source/scripts/" />
+    <None Include="../../scripts/build-ffmpeg-video.sh;../../scripts/build-video-external.sh" Pack="true" PackagePath="source/scripts/" />
     <None Include="../shim/hibiki_video.c;../shim/hibiki_video.h;../shim/hbk_system.h;../shim/hbk_system_mf.c;../shim/hbk_system_vt.c" Pack="true" PackagePath="source/Hibiki.Audio.Native/shim/" />
     <None Include="../tests/video_smoke.c;../tests/coexist_smoke.c" Pack="true" PackagePath="source/Hibiki.Audio.Native/tests/" />
     <None Include="../tests/fixtures/video/*" Pack="true" PackagePath="source/Hibiki.Audio.Native/tests/fixtures/video/" />

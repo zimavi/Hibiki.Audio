@@ -110,7 +110,13 @@ next to it), the system's hardware decoding for VP9 and AV1 (Direct3D 11 on Wind
 where VAAPI would make libva a requirement for the whole library), and swscale; with `HBK_VD_SYSTEM_CODECS`, H.264 and
 HEVC go to the system's decoders (`shim/hbk_system_mf.c` on Windows, which needs the two filters in its build that
 put in start codes, and loads Media Foundation when first wanted, so the library also loads without it;
-`shim/hbk_system_vt.c` on macOS); no audio decoders and no network. The audio build is not touched. It is in the package `Hibiki.Audio.Video.Native`, about 8.5 MB unpacked on
+`shim/hbk_system_vt.c` on macOS); no audio decoders and no network. On Linux the same wrapper is built again, as
+`libhibiki_video_av60.so` to `av63` (`scripts/build-video-external.sh`, run by the script above), with `HBK_VD_EXTERNAL`
+and against the headers of FFmpeg 6.1, 7.0, 8.0 and 9.0, for the FFmpeg a user has: its libraries have the ordinary names
+(`libavcodec.so.60` ...), which the system's loader or the managed code binds; it shows H.264 and HEVC only, restricts
+the containers and takes no other protocol, and has no hardware decoding. Each version is also built here, with decoders,
+as a stand-in for the tests: never packaged, only kept under `build/video-external-linux-x64/<avcodec major>` (the
+managed tests read the folder named by `HIBIKI_EXTERNAL_FFMPEG`). The audio build is not touched. It is in the package `Hibiki.Audio.Video.Native`, about 8.5 MB unpacked on
 Linux, most of it dav1d inside avcodec.
 
 Needs what the audio build needs, and meson and ninja for dav1d (`apt install meson ninja-build`, `brew install meson

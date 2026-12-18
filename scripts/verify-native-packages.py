@@ -33,6 +33,7 @@ for component in ("FFmpeg", "Miniaudio", "Stretch", "Video"):
             required |= {"licenses/FFmpeg/COPYING.LGPLv2.1", "licenses/dav1d/COPYING.dav1d",
                          "source/ffmpeg-9.0.3.tar.xz", "source/dav1d-1.5.5.tar.xz",
                          "source/scripts/build-ffmpeg-video.sh",
+                         "source/scripts/build-video-external.sh",
                          "source/Hibiki.Audio.Native/shim/hibiki_video.c",
                          "source/Hibiki.Audio.Native/shim/hibiki_video.h",
                          "source/Hibiki.Audio.Native/shim/hbk_system.h",

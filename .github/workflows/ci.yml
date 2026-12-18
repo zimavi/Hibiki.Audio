@@ -65,6 +65,7 @@ jobs:
             Hibiki.Audio.Native/Hibiki.Audio.Video.Native/runtimes
             Hibiki.Audio.Native/Hibiki.Audio.Video.Native/source
             Hibiki.Audio.Native/build/ffmpeg-win-x64
+            Hibiki.Audio.Native/build/video-external-linux-x64
 
   # The video FFmpeg and its wrapper for win-x64, on a newer Ubuntu than the job above: hardware AV1 decoding needs the
   # Direct3D types of a mingw-w64 newer than 22.04's 8.0. Windows has no glibc to mind.
@@ -162,7 +163,11 @@ jobs:
 
       - run: dotnet build Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release
 
+      # On Linux, H.264 and HEVC through an FFmpeg of the user's: here the stand-in built for FFmpeg 9 (the native tests
+      # in the ffmpeg job ran all four versions).
       - run: dotnet test --project Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release --no-build
+        env:
+          HIBIKI_EXTERNAL_FFMPEG: ${{ github.workspace }}/Hibiki.Audio.Native/build/video-external-linux-x64/63
 
       # The libraries once more, compiled ahead of time, for what only breaks without a JIT. Null device.
       - run: dotnet publish Hibiki.Audio.AotTest -c Release -r ${{ matrix.rid }} -p:PublishAot=true -o artifacts/aot
