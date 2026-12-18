@@ -48,8 +48,8 @@ public static class VideoSupport
     }
 
     /// <summary>
-    /// Loads a user's FFmpeg and says how that went: the one in the folder, or with null the system's installed one. Linux
-    /// only so far. Opening and probing load it by themselves; call this to learn why it does not work. Libraries that are in
+    /// Loads a user's FFmpeg and says how that went: the one in the folder, or with null the system's installed one (Linux;
+    /// a folder also on Windows). Opening and probing load it by themselves; call this to learn why it does not work. Libraries that are in
     /// the process stay there, so a different folder after that needs a restart.
     /// </summary>
     public static ExternalFFmpegStatus LoadExternalFFmpeg(string? folder) => ExternalFFmpeg.Load(folder);

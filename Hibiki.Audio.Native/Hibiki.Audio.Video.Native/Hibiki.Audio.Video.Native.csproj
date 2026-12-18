@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Carries Hibiki's video FFmpeg (the libraries named -hbkv, with dav1d inside libavcodec) and the wrapper under
-       runtimes/<rid>/native, and on Linux four more wrappers (hibiki_video_av60 to av63) for a user's FFmpeg 6.1 to 9,
+       runtimes/<rid>/native, and on Linux and Windows four more wrappers (hibiki_video_av60 to av63) for a user's FFmpeg 6.1 to 9,
        which has no libraries of its own here. scripts/build-ffmpeg-video.sh fills that folder (it is git-ignored); anything that
        references this project gets the files in its output. Beside the audio FFmpeg, not instead of it. -->
   <PropertyGroup>
@@ -14,6 +14,10 @@
 
   <ItemGroup>
     <NativeAsset Include="runtimes/win-x64/native/hibiki_video.dll;
+                          runtimes/win-x64/native/hibiki_video_av60.dll;
+                          runtimes/win-x64/native/hibiki_video_av61.dll;
+                          runtimes/win-x64/native/hibiki_video_av62.dll;
+                          runtimes/win-x64/native/hibiki_video_av63.dll;
                           runtimes/win-x64/native/avcodec-hbkv-63.dll;
                           runtimes/win-x64/native/avformat-hbkv-63.dll;
                           runtimes/win-x64/native/avutil-hbkv-61.dll;

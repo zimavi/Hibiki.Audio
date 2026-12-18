@@ -28,7 +28,7 @@ public sealed class VideoOptions
 
     /// <summary>
     /// The full path of a folder with a user's FFmpeg libraries, used for H.264 and HEVC in place of the system's, whatever
-    /// <see cref="SystemCodecs"/> says. Linux only so far. One FFmpeg is loaded per process: see
+    /// <see cref="SystemCodecs"/> says. Linux and Windows so far. One FFmpeg is loaded per process: see
     /// <see cref="VideoSupport.LoadExternalFFmpeg"/>. Loading libraries runs their code, so this must come from the person
     /// using the application and from nothing else.
     /// </summary>

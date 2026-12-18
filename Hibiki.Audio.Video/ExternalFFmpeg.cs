@@ -31,7 +31,8 @@ public sealed record ExternalFFmpegStatus(ExternalFFmpegState State, string? Ver
 /// A user's FFmpeg, for the codecs Hibiki's own build leaves out. For each FFmpeg major this package has a wrapper
 /// (hibiki_video_av&lt;avcodec major&gt;), built against that major's headers and linked to the ordinary library names. The
 /// system's loader binds them, after the libraries of a picked folder have been loaded first by their full paths.
-/// Windows and macOS have the operating system's decoders and no wrapper yet: only Linux loads one.
+/// Linux and Windows have these wrappers; macOS has VideoToolbox and none yet. The system's own FFmpeg is only looked for
+/// on Linux: Windows has none.
 /// </summary>
 internal static unsafe class ExternalFFmpeg
 {
@@ -72,7 +73,8 @@ internal static unsafe class ExternalFFmpeg
         if (_loaded)
             return folder == _folder ? _status : new ExternalFFmpegStatus(ExternalFFmpegState.RestartNeeded);
 
-        if (!OperatingSystem.IsLinux() || (folder is not null && !Path.IsPathFullyQualified(folder)))
+        var possible = folder is null ? OperatingSystem.IsLinux() : OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
+        if (!possible || (folder is not null && !Path.IsPathFullyQualified(folder)))
             return new ExternalFFmpegStatus(ExternalFFmpegState.NotFound);
 
         var status = Attempt(folder, out var api);
@@ -142,7 +144,8 @@ internal static unsafe class ExternalFFmpeg
         return new ExternalFFmpegStatus(ExternalFFmpegState.NotFound);
     }
 
-    private static string Name(string library, int major) => $"lib{library}.so.{major}";
+    private static string Name(string library, int major)
+        => OperatingSystem.IsWindows() ? $"{library}-{major}.dll" : $"lib{library}.so.{major}";
 
     private static bool TryOpen(string library, int major, string? folder, out nint handle)
     {

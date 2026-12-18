@@ -65,7 +65,8 @@ process and stays, so a change of folder needs a restart; `VideoSupport.LoadExte
 how that went (`ExternalFFmpegStatus`: loaded with its version, not found, too old, a library missing, no H.264 or HEVC
 decoder in that build, restart needed). The package ships a small wrapper for each version and no FFmpeg of those. The
 wrapper opens only Matroska, MP4 and Ogg files, no playlists or protocols, whatever the user's build has. A crash in that
-FFmpeg is a crash of the application. Windows and macOS keep to the operating system's decoders for now.
+FFmpeg is a crash of the application. On Windows only a folder can be named (DLLs such as `avcodec-62.dll`, from a shared
+build), and it takes the place of the operating system's decoders; macOS keeps to its own for now.
 
 ```csharp
 using Hibiki.Audio.Video;

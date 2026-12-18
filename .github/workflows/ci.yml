@@ -95,6 +95,7 @@ jobs:
             Hibiki.Audio.Native/Hibiki.Audio.Video.Native/runtimes/win-x64
             Hibiki.Audio.Native/Hibiki.Audio.Video.Native/source
             Hibiki.Audio.Native/build/video-win-x64
+            Hibiki.Audio.Native/build/video-external-win-x64
 
   # The miniaudio and stretch wrappers, built with the platform's own compiler, and the managed backends on top of the native
   # libraries. Tests use miniaudio's null device: no sound hardware. (The test that opens the real device skips without
@@ -161,13 +162,25 @@ jobs:
           ./coexist_smoke.exe (Join-Path $PWD hibiki_ffmpeg.dll) (Join-Path $PWD hibiki_video.dll) (Resolve-Path ../../tests/fixtures/video/vp9.webm).Path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # The wrapper for each FFmpeg version a user may have, with a stand-in of that version beside it.
+      - if: runner.os == 'Windows'
+        working-directory: Hibiki.Audio.Native/build/video-external-win-x64
+        shell: pwsh
+        run: |
+          foreach ($major in 60, 61, 62, 63) {
+            Push-Location $major
+            ./video_smoke.exe (Resolve-Path ../../../tests/fixtures/video).Path external
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+          }
+
       - run: dotnet build Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release
 
       # On Linux, H.264 and HEVC through an FFmpeg of the user's: here the stand-in built for FFmpeg 9 (the native tests
       # in the ffmpeg job ran all four versions).
       - run: dotnet test --project Hibiki.Audio.IntegrationTests/Hibiki.Audio.IntegrationTests.csproj -c Release --no-build
         env:
-          HIBIKI_EXTERNAL_FFMPEG: ${{ github.workspace }}/Hibiki.Audio.Native/build/video-external-linux-x64/63
+          HIBIKI_EXTERNAL_FFMPEG: ${{ github.workspace }}/Hibiki.Audio.Native/build/video-external-${{ matrix.rid }}/63
 
       # The libraries once more, compiled ahead of time, for what only breaks without a JIT. Null device.
       - run: dotnet publish Hibiki.Audio.AotTest -c Release -r ${{ matrix.rid }} -p:PublishAot=true -o artifacts/aot

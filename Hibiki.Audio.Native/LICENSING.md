@@ -85,7 +85,7 @@ scripts/build-ffmpeg-video.sh; it also needs meson and ninja. Replacing the libr
 build, with the -hbkv names and ABI major versions (avcodec 63, avformat 63, avutil 61, swscale 10), and the dav1d
 inside libavcodec-hbkv can be changed only by rebuilding that library.
 
-On Linux the package also carries four small wrappers (hibiki_video_av60 to av63, Apache-2.0, built from the same
+On Linux and Windows the package also carries four small wrappers (hibiki_video_av60 to av63, Apache-2.0, built from the same
 hibiki_video.c with HBK_VD_EXTERNAL against the headers of FFmpeg 6.1, 7.0, 8.0 and 9.0) that load the FFmpeg libraries a
 user already has, for H.264 and HEVC. They contain no FFmpeg code beyond what the LGPL headers inline, and no FFmpeg
 library is packaged for them; the FFmpeg each is tested with is built by scripts/build-video-external.sh, kept out of

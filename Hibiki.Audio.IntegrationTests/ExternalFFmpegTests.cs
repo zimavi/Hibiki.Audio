@@ -6,7 +6,7 @@ namespace Hibiki.Audio.IntegrationTests;
 /// <summary>
 /// H.264 and HEVC through an FFmpeg of the user's. scripts/build-video-external.sh builds one for each version, with the
 /// decoders, in Hibiki.Audio.Native/build/video-external-linux-x64/&lt;avcodec major&gt;; this reads the folder named by
-/// HIBIKI_EXTERNAL_FFMPEG (the one test run loads only one FFmpeg, so one folder). Linux only so far.
+/// HIBIKI_EXTERNAL_FFMPEG (the one test run loads only one FFmpeg, so one folder). Linux and Windows so far.
 /// </summary>
 public sealed class ExternalFFmpegTests
 {
@@ -17,8 +17,8 @@ public sealed class ExternalFFmpegTests
     private static string Folder()
     {
         var folder = Environment.GetEnvironmentVariable("HIBIKI_EXTERNAL_FFMPEG");
-        Assert.SkipUnless(OperatingSystem.IsLinux() && Directory.Exists(folder),
-            "Set HIBIKI_EXTERNAL_FFMPEG to a folder scripts/build-video-external.sh made, on Linux.");
+        Assert.SkipUnless((OperatingSystem.IsLinux() || OperatingSystem.IsWindows()) && Directory.Exists(folder),
+            "Set HIBIKI_EXTERNAL_FFMPEG to a folder scripts/build-video-external.sh made, on Linux or Windows.");
         return Path.GetFullPath(folder!);
     }
 
@@ -67,7 +67,7 @@ public sealed class ExternalFFmpegTests
     public void Another_folder_needs_a_restart_once_one_is_loaded()
     {
         VideoSupport.LoadExternalFFmpeg(Folder());
-        Assert.Equal(ExternalFFmpegState.RestartNeeded, VideoSupport.LoadExternalFFmpeg("/nowhere").State);
+        Assert.Equal(ExternalFFmpegState.RestartNeeded, VideoSupport.LoadExternalFFmpeg(Path.GetFullPath("nowhere")).State);
         Assert.Equal(ExternalFFmpegState.RestartNeeded, VideoSupport.LoadExternalFFmpeg(null).State);
     }
 
@@ -79,7 +79,8 @@ public sealed class ExternalFFmpegTests
         Assert.Equal(VideoDecoderKind.External, VideoSupport.DecoderFor("hevc", options));
         Assert.Equal(VideoDecoderKind.Bundled, VideoSupport.DecoderFor("vp9", options));
         Assert.Equal(VideoDecoderKind.None, VideoSupport.DecoderFor("no-such-codec", options));
-        Assert.Equal(VideoDecoderKind.None, VideoSupport.DecoderFor("h264", new VideoOptions()));
+        if (OperatingSystem.IsLinux()) // Windows has its own decoder to report
+            Assert.Equal(VideoDecoderKind.None, VideoSupport.DecoderFor("h264", new VideoOptions()));
     }
 
     [Theory]
