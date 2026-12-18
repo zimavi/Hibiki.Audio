@@ -376,7 +376,11 @@ public sealed class VideoTests
 
     [Fact]
     public void Ten_bit_H264_is_refused_and_not_given_to_the_systems_decoder()
-        => Assert.Null(VideoProbe.Probe(File_("h264-10bit.mp4"), new VideoOptions { SystemCodecs = true }, Cancel));
+    {
+        // Linux's system decoder is an FFmpeg, which has no such limit.
+        Assert.SkipWhen(OperatingSystem.IsLinux(), "FFmpeg decodes 10-bit H.264.");
+        Assert.Null(VideoProbe.Probe(File_("h264-10bit.mp4"), new VideoOptions { SystemCodecs = true }, Cancel));
+    }
 
     [Fact]
     public void Each_codec_has_the_decoder_it_should()

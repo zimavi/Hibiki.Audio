@@ -453,6 +453,10 @@ static int check_external(void)
     }
     path_of(path, sizeof path, "vp9.webm");
     CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    /* 10-bit is a processor's work to FFmpeg, which the operating systems' decoders cannot do. (That clip is all red.) */
+    path_of(path, sizeof path, "h264-10bit.mp4");
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == 0);
+    hbk_vd_close(d);
     check_no_video_file();
     check_playlist_refused();
 
