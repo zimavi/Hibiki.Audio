@@ -3,6 +3,7 @@
    file names (-hibiki and -hbkv). Each wrapper must use its own build. Told apart by what the builds can open: the audio
    one has WAV and no WebM, the video one the reverse.
    Arguments: the audio wrapper, the video wrapper, a WebM file. Both wrappers must have their libraries beside them.
+   Two more may follow: a wrapper for a user's FFmpeg (whose libraries the loader can find) and an H.264 file.
    Libraries are loaded without making their names global (RTLD_LOCAL), which is what .NET does. */
 #include <stdint.h>
 #include <stdio.h>
@@ -139,6 +140,32 @@ int main(int argc, char** argv)
     if (decoder != NULL) {
         CHECK(audio_read(decoder, samples, 512, &read) == 0 && read == 512);
         audio_close(decoder);
+    }
+    /* A user's FFmpeg beside both: it decodes the H.264 the bundled one does not, and neither takes the other's. */
+    if (argc >= 6) {
+        library external = open_library(argv[4]);
+        CHECK(external != NULL);
+        if (external != NULL) {
+            const char* (*external_version)(void) = (const char* (*)(void))symbol(external, "hbk_vd_ffmpeg_version");
+            int32_t (*external_open)(const char*, int32_t, int32_t, int32_t, const int32_t*, void**) =
+                (int32_t(*)(const char*, int32_t, int32_t, int32_t, const int32_t*, void**))symbol(external, "hbk_vd_open_file");
+            void (*external_close)(void*) = (void (*)(void*))symbol(external, "hbk_vd_close");
+            CHECK(external_version && external_open && external_close);
+            if (failures == 0) {
+                printf("user's: FFmpeg %s\n", external_version());
+                decoder = NULL;
+                CHECK(external_open(argv[5], 0, 0, 0, NULL, &decoder) == 0);
+                if (decoder != NULL) {
+                    external_close(decoder);
+                }
+                decoder = NULL;
+                CHECK(video_open(argv[5], 0, 0, 0, NULL, &decoder) < 0);
+                CHECK(video_open(argv[3], 0, 0, 0, NULL, &decoder) == 0);
+                if (decoder != NULL) {
+                    video_close(decoder);
+                }
+            }
+        }
     }
     remove("hbk-coexist.wav");
 

@@ -84,7 +84,7 @@ public sealed unsafe class VideoDecoder : IDisposable
         // The native side limits only when it has both; a side left at 0 is one that does not limit.
         var limited = options.MaxWidth > 0 || options.MaxHeight > 0;
         var result = VideoNative.Open(source, limited && options.MaxWidth == 0 ? int.MaxValue : options.MaxWidth,
-            limited && options.MaxHeight == 0 ? int.MaxValue : options.MaxHeight, VideoNative.Flags(options), cancellationToken,
+            limited && options.MaxHeight == 0 ? int.MaxValue : options.MaxHeight, options, VideoNative.Flags(options), cancellationToken,
             out var handle, out var input);
         if (result != 0)
         {
@@ -256,7 +256,7 @@ public sealed unsafe class VideoDecoder : IDisposable
                 if (seekTo is { } target)
                 {
                     lastResync = Stopwatch.GetTimestamp();
-                    var result = NativeMethods.Seek(_handle, VideoNative.ToMicroseconds(target));
+                    var result = _handle.Api.Seek(_handle, VideoNative.ToMicroseconds(target));
                     if (result != 0)
                     {
                         Fail(result, "seek");
@@ -288,7 +288,7 @@ public sealed unsafe class VideoDecoder : IDisposable
                 long time, duration;
                 int got;
                 fixed (byte* pixels = buffer)
-                    read = NativeMethods.Read(_handle, pixels, stride, out time, out duration, out got);
+                    read = _handle.Api.Read(_handle, pixels, stride, out time, out duration, out got);
 
                 if (read != 0 || got == 0)
                 {

@@ -1,14 +1,12 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Hibiki.Audio.Video.Interop;
 
-/// <summary>The C interface of <c>hibiki_video</c> (Hibiki.Audio.Native/shim/hibiki_video.h), nothing more.</summary>
-internal static unsafe partial class NativeMethods
+/// <summary>The constants and structures of the C interface of <c>hibiki_video</c> (Hibiki.Audio.Native/shim/hibiki_video.h).</summary>
+internal static class NativeMethods
 {
-    public const string Library = "hibiki_video";
-
     /// <summary>Must equal HBK_VD_ABI_VERSION in the header.</summary>
     public const int AbiVersion = 3;
 
@@ -24,62 +22,135 @@ internal static unsafe partial class NativeMethods
     public const int Cancelled = -1414092869;       // AVERROR_EXIT
     public const int InvalidData = -1094995529;     // AVERROR_INVALIDDATA
 
-    static NativeMethods() => NativeLibrary.SetDllImportResolver(typeof(NativeMethods).Assembly, static (name, _, _) =>
-    {
-        var file = OperatingSystem.IsWindows() ? "hibiki_video.dll"
-            : OperatingSystem.IsMacOS() ? "libhibiki_video.dylib"
-            : "libhibiki_video.so";
-        var path = Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeFolder, "native", file);
-        return name == Library && File.Exists(path) && NativeLibrary.TryLoad(path, out var handle) ? handle : 0;
-    });
-
     /// <summary>The folder name used under <c>runtimes</c>, such as win-x64.</summary>
     public static string RuntimeFolder =>
         $"{(OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux")}-"
         + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_abi_version")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int GetAbiVersion();
+    public static string ErrorMessage(int result) => VideoApi.Bundled.ErrorMessage(result);
+}
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_error_string")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial void GetErrorString(int result, byte* buffer, int capacity);
+/// <summary>
+/// The entry points of one build of the wrapper: the one over Hibiki's own FFmpeg, or one over a user's, which is loaded
+/// beside it. Same functions in each, so that is all that tells them apart.
+/// </summary>
+internal sealed unsafe class VideoApi
+{
+    private static readonly Lazy<VideoApi> Own = new(() => Load("hibiki_video"), LazyThreadSafetyMode.PublicationOnly);
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_decoder_for", StringMarshalling = StringMarshalling.Utf8)]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int DecoderFor(string codec);
+    private readonly delegate* unmanaged[Cdecl]<byte*> _version;
+    private readonly delegate* unmanaged[Cdecl]<int, byte*, int, void> _errorString;
+    private readonly delegate* unmanaged[Cdecl]<byte*, int> _decoderFor;
+    private readonly delegate* unmanaged[Cdecl]<byte*, int, int, int, int*, nint*, int> _openFile;
+    private readonly delegate* unmanaged[Cdecl]<NativeStream*, int, int, int, int*, nint*, int> _openStream;
+    private readonly delegate* unmanaged[Cdecl]<nint, NativeInfo*, void> _getInfo;
+    private readonly delegate* unmanaged[Cdecl]<nint, byte*, int, long*, long*, int*, int> _read;
+    private readonly delegate* unmanaged[Cdecl]<nint, long, int> _seek;
+    private readonly delegate* unmanaged[Cdecl]<nint, void> _close;
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_open_file", StringMarshalling = StringMarshalling.Utf8)]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int OpenFile(string path, int maxWidth, int maxHeight, int flags, int* cancel, out DecoderHandle decoder);
+    private VideoApi(nint library, string name)
+    {
+        nint Export(string symbol) => NativeLibrary.GetExport(library, symbol);
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_open_stream")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int OpenStream(NativeStream* stream, int maxWidth, int maxHeight, int flags, int* cancel, out DecoderHandle decoder);
+        var abi = ((delegate* unmanaged[Cdecl]<int>)Export("hbk_vd_abi_version"))();
+        if (abi != NativeMethods.AbiVersion)
+            throw new VideoException(
+                $"The native library {name} has interface version {abi}, but this build of Hibiki.Audio.Video needs {NativeMethods.AbiVersion}.");
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_get_info")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial void GetInfo(DecoderHandle decoder, out NativeInfo info);
+        _version = (delegate* unmanaged[Cdecl]<byte*>)Export("hbk_vd_ffmpeg_version");
+        _errorString = (delegate* unmanaged[Cdecl]<int, byte*, int, void>)Export("hbk_vd_error_string");
+        _decoderFor = (delegate* unmanaged[Cdecl]<byte*, int>)Export("hbk_vd_decoder_for");
+        _openFile = (delegate* unmanaged[Cdecl]<byte*, int, int, int, int*, nint*, int>)Export("hbk_vd_open_file");
+        _openStream = (delegate* unmanaged[Cdecl]<NativeStream*, int, int, int, int*, nint*, int>)Export("hbk_vd_open_stream");
+        _getInfo = (delegate* unmanaged[Cdecl]<nint, NativeInfo*, void>)Export("hbk_vd_get_info");
+        _read = (delegate* unmanaged[Cdecl]<nint, byte*, int, long*, long*, int*, int>)Export("hbk_vd_read");
+        _seek = (delegate* unmanaged[Cdecl]<nint, long, int>)Export("hbk_vd_seek");
+        _close = (delegate* unmanaged[Cdecl]<nint, void>)Export("hbk_vd_close");
+    }
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_read")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int Read(DecoderHandle decoder, byte* bgra, int stride, out long time, out long duration, out int got);
+    /// <summary>The wrapper over Hibiki's own FFmpeg.</summary>
+    /// <exception cref="VideoException">The native library is missing or does not match.</exception>
+    public static VideoApi Bundled => Own.Value;
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_seek")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial int Seek(DecoderHandle decoder, long time);
+    /// <summary>Loads a wrapper from runtimes/&lt;rid&gt;/native next to the application, or wherever the system finds it.</summary>
+    /// <exception cref="VideoException">The native library is missing or does not match.</exception>
+    public static VideoApi Load(string name)
+    {
+        var file = OperatingSystem.IsWindows() ? $"{name}.dll"
+            : OperatingSystem.IsMacOS() ? $"lib{name}.dylib"
+            : $"lib{name}.so";
+        var path = Path.Combine(AppContext.BaseDirectory, "runtimes", NativeMethods.RuntimeFolder, "native", file);
+        try
+        {
+            var library = File.Exists(path) && NativeLibrary.TryLoad(path, out var handle)
+                ? handle
+                : NativeLibrary.Load(file, typeof(VideoApi).Assembly, null);
+            return new VideoApi(library, name);
+        }
+        catch (Exception exception) when (exception is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            throw new VideoException(
+                $"The native library {name} could not be loaded. It belongs in runtimes/{NativeMethods.RuntimeFolder}/native next to the application, with the FFmpeg libraries; scripts/build-ffmpeg-video.sh builds them.",
+                exception);
+        }
+    }
 
-    [LibraryImport(Library, EntryPoint = "hbk_vd_close")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial void Close(nint decoder);
+    public string Version => Marshal.PtrToStringUTF8((nint)_version()) ?? "";
 
-    public static string ErrorMessage(int result)
+    public string ErrorMessage(int result)
     {
         var buffer = stackalloc byte[128];
-        GetErrorString(result, buffer, 128);
+        _errorString(result, buffer, 128);
         return Marshal.PtrToStringUTF8((nint)buffer) is { Length: > 0 } text ? text : "unknown error";
     }
+
+    public int DecoderFor(string codec)
+    {
+        fixed (byte* name = Utf8(codec))
+            return _decoderFor(name);
+    }
+
+    public int OpenFile(string path, int maxWidth, int maxHeight, int flags, int* cancel, out DecoderHandle decoder)
+    {
+        nint opened = 0;
+        int result;
+        fixed (byte* name = Utf8(path))
+            result = _openFile(name, maxWidth, maxHeight, flags, cancel, &opened);
+
+        decoder = new DecoderHandle(this, opened);
+        return result;
+    }
+
+    public int OpenStream(NativeStream* stream, int maxWidth, int maxHeight, int flags, int* cancel, out DecoderHandle decoder)
+    {
+        nint opened = 0;
+        var result = _openStream(stream, maxWidth, maxHeight, flags, cancel, &opened);
+        decoder = new DecoderHandle(this, opened);
+        return result;
+    }
+
+    // Callers never use a handle they have disposed: a decoder joins its thread first.
+    public NativeInfo GetInfo(DecoderHandle decoder)
+    {
+        NativeInfo info;
+        _getInfo(decoder.DangerousGetHandle(), &info);
+        return info;
+    }
+
+    public int Read(DecoderHandle decoder, byte* bgra, int stride, out long time, out long duration, out int got)
+    {
+        long at, length;
+        int any;
+        var result = _read(decoder.DangerousGetHandle(), bgra, stride, &at, &length, &any);
+        (time, duration, got) = (at, length, any);
+        return result;
+    }
+
+    public int Seek(DecoderHandle decoder, long time) => _seek(decoder.DangerousGetHandle(), time);
+
+    public void Close(nint decoder) => _close(decoder);
+
+    private static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text + '\0');
 }
 
 /// <summary>hbk_vd_info</summary>
@@ -113,14 +184,19 @@ internal unsafe struct NativeStream
 
 internal sealed class DecoderHandle : SafeHandleZeroOrMinusOneIsInvalid
 {
-    public DecoderHandle()
+    public DecoderHandle(VideoApi api, nint opened)
         : base(ownsHandle: true)
     {
+        Api = api;
+        SetHandle(opened);
     }
+
+    /// <summary>The wrapper that opened it, which alone may be given it.</summary>
+    public VideoApi Api { get; }
 
     protected override bool ReleaseHandle()
     {
-        NativeMethods.Close(handle);
+        Api.Close(handle);
         return true;
     }
 }

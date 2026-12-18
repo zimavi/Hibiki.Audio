@@ -19,11 +19,20 @@ public sealed class VideoOptions
     public bool HardwareDecoding { get; init; }
 
     /// <summary>
-    /// Also shows H.264 and HEVC, with the operating system's own decoders, where it has them (see
-    /// <see cref="VideoSupport.DecoderFor"/>): Windows and macOS. <see cref="HardwareDecoding"/> does not apply to them:
-    /// Windows's run on the processor, and macOS chooses for itself.
+    /// Also shows H.264 and HEVC with what the system has (see <see cref="VideoSupport.DecoderFor(string, VideoOptions)"/>):
+    /// the operating system's own decoders on Windows and macOS, the installed FFmpeg (6.1 to 9) on Linux.
+    /// <see cref="HardwareDecoding"/> does not apply to them: Windows's and Linux's run on the processor, and macOS chooses
+    /// for itself.
     /// </summary>
     public bool SystemCodecs { get; init; }
+
+    /// <summary>
+    /// The full path of a folder with a user's FFmpeg libraries, used for H.264 and HEVC in place of the system's, whatever
+    /// <see cref="SystemCodecs"/> says. Linux and Windows so far. One FFmpeg is loaded per process: see
+    /// <see cref="VideoSupport.LoadExternalFFmpeg"/>. Loading libraries runs their code, so this must come from the person
+    /// using the application and from nothing else.
+    /// </summary>
+    public string? FFmpegFolder { get; init; }
 
     /// <summary>How many decoded pictures wait for the clock. Each takes Width * Height * 4 bytes.</summary>
     public int QueueLength { get; init; } = 6;

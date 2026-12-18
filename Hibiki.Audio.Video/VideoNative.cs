@@ -6,31 +6,33 @@ namespace Hibiki.Audio.Video;
 /// <summary>What the probe and the decoder share: loading the library and opening a source.</summary>
 internal static unsafe class VideoNative
 {
-    public static void EnsureLoaded()
-    {
-        try
-        {
-            var abi = NativeMethods.GetAbiVersion();
-            if (abi != NativeMethods.AbiVersion)
-                throw new VideoException(
-                    $"The native library {NativeMethods.Library} has interface version {abi}, but this build of Hibiki.Audio.Video needs {NativeMethods.AbiVersion}.");
-        }
-        catch (Exception exception) when (exception is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
-        {
-            throw new VideoException(
-                $"The native library {NativeMethods.Library} could not be loaded. It belongs in runtimes/{NativeMethods.RuntimeFolder}/native next to the application, with the FFmpeg libraries; scripts/build-ffmpeg-video.sh builds them.",
-                exception);
-        }
-    }
+    /// <exception cref="VideoException">The native library is missing or does not match.</exception>
+    public static void EnsureLoaded() => _ = VideoApi.Bundled;
 
     /// <summary>
     /// Opens the source and returns FFmpeg's result; on 0 the handle is live. A stream source comes with its input, which the
-    /// caller must Release or Close after closing the handle.
+    /// caller must Release or Close after closing the handle. Hibiki's own FFmpeg is tried first; a video it cannot decode
+    /// goes to the user's, when the options ask for one and the source can go back to its start.
     /// </summary>
-    public static int Open(VideoSource source, int maxWidth, int maxHeight, int flags, CancellationToken cancellationToken,
-        out DecoderHandle handle, out StreamInput? input)
+    public static int Open(VideoSource source, int maxWidth, int maxHeight, VideoOptions options, int flags,
+        CancellationToken cancellationToken, out DecoderHandle handle, out StreamInput? input)
     {
-        EnsureLoaded();
+        var start = source.Stream is { CanSeek: true } seekable ? seekable.Position : 0;
+        var result = Open(VideoApi.Bundled, source, maxWidth, maxHeight, flags, cancellationToken, out handle, out input);
+        if (result != NativeMethods.NoVideo || source.Stream is { CanSeek: false } || ExternalFFmpeg.For(options) is not { } user)
+            return result;
+
+        handle.Dispose();
+        input?.Release();
+        if (source.Stream is { } stream)
+            stream.Position = start;
+
+        return Open(user, source, maxWidth, maxHeight, flags, cancellationToken, out handle, out input);
+    }
+
+    private static unsafe int Open(VideoApi api, VideoSource source, int maxWidth, int maxHeight, int flags,
+        CancellationToken cancellationToken, out DecoderHandle handle, out StreamInput? input)
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         // The native side watches this while it opens. Disposing the registration waits out a write in progress.
@@ -44,11 +46,11 @@ internal static unsafe class VideoNative
         {
             input = new StreamInput(stream, source.LeaveOpen);
             var native = input.Describe();
-            result = NativeMethods.OpenStream(&native, maxWidth, maxHeight, flags, cancel, out handle);
+            result = api.OpenStream(&native, maxWidth, maxHeight, flags, cancel, out handle);
         }
         else
         {
-            result = NativeMethods.OpenFile(source.Path!, maxWidth, maxHeight, flags, cancel, out handle);
+            result = api.OpenFile(source.Path!, maxWidth, maxHeight, flags, cancel, out handle);
         }
 
         // Whether or not the open got through, it is not wanted any more.
@@ -63,7 +65,11 @@ internal static unsafe class VideoNative
     }
 
     public static int Flags(VideoOptions options)
-        => (options.HardwareDecoding ? NativeMethods.Hardware : 0) | (options.SystemCodecs ? NativeMethods.SystemCodecs : 0);
+        => (options.HardwareDecoding ? NativeMethods.Hardware : 0) | SystemFlag(options);
+
+    // A picked folder stands in place of the system's codecs: the two are not asked for together.
+    public static int SystemFlag(VideoOptions options)
+        => options.SystemCodecs && options.FFmpegFolder is null ? NativeMethods.SystemCodecs : 0;
 
     public static Exception Failure(int result, VideoSource source, StreamInput? input)
     {
@@ -76,7 +82,7 @@ internal static unsafe class VideoNative
 
     public static VideoInfo Describe(DecoderHandle handle)
     {
-        NativeMethods.GetInfo(handle, out var native);
+        var native = handle.Api.GetInfo(handle);
         var codec = Marshal.PtrToStringUTF8((nint)native.Codec) ?? "";
         return new VideoInfo(
             codec,

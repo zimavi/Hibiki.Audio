@@ -11,7 +11,7 @@
 
 typedef struct hbk_system hbk_system;
 
-#if defined(_WIN32) || defined(__APPLE__)
+#if (defined(_WIN32) || defined(__APPLE__)) && !defined(HBK_VD_EXTERNAL)
 
 /* Whether the system has a decoder for the codec. A decoder found may still refuse a particular video. */
 int hbk_system_has(enum AVCodecID id);

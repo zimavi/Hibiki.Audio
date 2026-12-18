@@ -359,3 +359,10 @@ EOF
 
     echo "Copied FFmpeg, dav1d and the wrapper to $target"
 done
+
+# The wrappers for an FFmpeg of the user's (not for macOS yet).
+external=()
+for rid in "${targets[@]}"; do
+    case $rid in linux-x64 | win-x64) external+=("$rid") ;; esac
+done
+[ ${#external[@]} -eq 0 ] || "$root/scripts/build-video-external.sh" "${external[@]}"

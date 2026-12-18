@@ -53,9 +53,20 @@ Drawing the frames is up to the application.
 
 The package ships no H.264 or HEVC decoder. With `VideoOptions.SystemCodecs` it uses the operating system's own where
 there is one. Both are part of macOS. On Windows H.264 is built in (not in the N editions without the Media Feature
-Pack) and HEVC needs the "HEVC Video Extensions" from the Microsoft Store. Linux has none. `VideoSupport.DecoderFor("hevc")` says who would
-decode a codec. Only 8-bit 4:2:0 H.264 and HEVC Main and Main 10 are shown; other profiles, 10-bit H.264 among them,
-are refused.
+Pack) and HEVC needs the "HEVC Video Extensions" from the Microsoft Store. `VideoSupport.DecoderFor("hevc", options)` says who
+would decode a codec. Only 8-bit 4:2:0 H.264 and HEVC Main and Main 10 are shown; other profiles, 10-bit H.264 among
+them, are refused.
+
+Linux has no such decoder, so with `SystemCodecs` the package uses the FFmpeg libraries the system has installed
+(libavcodec 60 to 63: FFmpeg 6.1, 7, 8 and 9, as distributions and the Flatpak runtimes ship them), for H.264 and HEVC
+only, and whatever that build can decode: 10-bit H.264 as well. `VideoOptions.FFmpegFolder` names a folder of such libraries
+instead (a full path, from the person using the application: loading libraries runs their code). One FFmpeg is loaded per
+process and stays, so a change of folder needs a restart; `VideoSupport.LoadExternalFFmpeg` loads one by itself and says
+how that went (`ExternalFFmpegStatus`: loaded with its version, not found, too old, a library missing, no H.264 or HEVC
+decoder in that build, restart needed). The package ships a small wrapper for each version and no FFmpeg of those. The
+wrapper opens only Matroska, MP4 and Ogg files, no playlists or protocols, whatever the user's build has. A crash in that
+FFmpeg is a crash of the application. On Windows only a folder can be named (DLLs such as `avcodec-62.dll`, from a shared
+build), and it takes the place of the operating system's decoders; macOS keeps to its own for now.
 
 ```csharp
 using Hibiki.Audio.Video;

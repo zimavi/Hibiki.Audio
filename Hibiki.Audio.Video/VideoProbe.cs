@@ -8,7 +8,7 @@ public static class VideoProbe
     /// <summary>
     /// The video of the source, or null when it has none this build can decode: no video stream, only cover pictures, a codec
     /// such as H.264 that is not included, or not a media file at all. A stream is left open, and rewound if it can seek.
-    /// <see cref="VideoOptions.SystemCodecs"/> is the one option that changes the answer.
+    /// <see cref="VideoOptions.SystemCodecs"/> and <see cref="VideoOptions.FFmpegFolder"/> are the options that change the answer.
     /// </summary>
     /// <exception cref="FileNotFoundException">There is no such file.</exception>
     /// <exception cref="IOException">The source cannot be read.</exception>
@@ -25,7 +25,7 @@ public static class VideoProbe
         var stream = source.Stream;
         var start = stream is { CanSeek: true } ? stream.Position : 0;
 
-        var result = VideoNative.Open(source, 0, 0, options.SystemCodecs ? NativeMethods.SystemCodecs : 0, cancellationToken,
+        var result = VideoNative.Open(source, 0, 0, options, VideoNative.SystemFlag(options), cancellationToken,
             out var handle, out var input);
         try
         {

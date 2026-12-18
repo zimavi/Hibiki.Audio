@@ -261,6 +261,16 @@ static void check_system_codec(const char* name, const char* codec)
     check_whole_clip(name, codec, 320, 180, HBK_VD_SYSTEM_CODECS | HBK_VD_HARDWARE);
 }
 
+static void check_no_video_file(void)
+{
+    char path[512];
+    hbk_vd_decoder* d = NULL;
+
+    path_of(path, sizeof path, "cover-art.m4a");
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    CHECK(d == NULL);
+}
+
 /* A file with only sound and a cover picture has no video; neither has a file of another kind. */
 static void check_no_video(void)
 {
@@ -408,6 +418,56 @@ static void check_truncated(void)
     remove(cut);
 }
 
+/* A playlist would have FFmpeg open whatever it names: the wrapper for a user's FFmpeg takes containers only. */
+static void check_playlist_refused(void)
+{
+    hbk_vd_decoder* d = NULL;
+    FILE* list = fopen("hbk-playlist.ffconcat", "w");
+
+    CHECK(list != NULL);
+    if (list == NULL) {
+        return;
+    }
+    fprintf(list, "ffconcat version 1.0\nfile '%s/h264.mp4'\n", folder);
+    fclose(list);
+    CHECK(hbk_vd_open_file("hbk-playlist.ffconcat", 0, 0, 0, NULL, &d) < 0);
+    CHECK(d == NULL);
+    remove("hbk-playlist.ffconcat");
+}
+
+/* The wrapper for a user's FFmpeg: H.264 and HEVC, and nothing Hibiki's own build decodes. */
+static int check_external(void)
+{
+    static const struct { const char* name; const char* codec; } clips[] = {
+        { "h264-bframes.mp4", "h264" }, { "hevc.mp4", "hevc" }
+    };
+    char path[512];
+    hbk_vd_decoder* d = NULL;
+
+    CHECK(hbk_vd_decoder_for("h264") == HBK_VD_DECODER_SYSTEM);
+    CHECK(hbk_vd_decoder_for("hevc") == HBK_VD_DECODER_SYSTEM);
+    CHECK(hbk_vd_decoder_for("vp9") == HBK_VD_DECODER_NONE);
+    for (size_t i = 0; i < sizeof clips / sizeof clips[0]; i++) {
+        check_whole_clip(clips[i].name, clips[i].codec, 320, 180, 0);
+        check_seeking(clips[i].name, 0);
+    }
+    path_of(path, sizeof path, "vp9.webm");
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    /* 10-bit is a processor's work to FFmpeg, which the operating systems' decoders cannot do. (That clip is all red.) */
+    path_of(path, sizeof path, "h264-10bit.mp4");
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == 0);
+    hbk_vd_close(d);
+    check_no_video_file();
+    check_playlist_refused();
+
+    if (failures > 0) {
+        printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    printf("video_smoke (a user's FFmpeg): all checks passed\n");
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     char version[64];
@@ -422,6 +482,9 @@ int main(int argc, char** argv)
     CHECK(strlen(hbk_vd_ffmpeg_version()) > 0);
     hbk_vd_error_string(HBK_VD_NO_VIDEO, version, sizeof version);
     printf("FFmpeg %s; no video is \"%s\"\n", hbk_vd_ffmpeg_version(), version);
+    if (argc > 2 && strcmp(argv[2], "external") == 0) {
+        return check_external();
+    }
 
     check_whole_clip("vp8.webm", "vp8", 96, 64, 0);
     check_whole_clip("vp9.webm", "vp9", 96, 64, 0);
