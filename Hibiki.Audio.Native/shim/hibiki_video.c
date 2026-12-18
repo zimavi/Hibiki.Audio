@@ -16,8 +16,19 @@
 #define HBK_IO_BUFFER 32768
 #define HBK_MICROSECONDS ((AVRational){ 1, 1000000 })
 
+/* With HBK_VD_EXTERNAL this is the wrapper for an FFmpeg of the user's (6.1 to 9), which shows H.264 and HEVC and
+   nothing else: what Hibiki's own build decodes stays with that build. */
+#if defined(HBK_VD_EXTERNAL)
+#  if LIBSWSCALE_VERSION_MAJOR < 9
+typedef struct SwsContext SwsContext; /* FFmpeg 6.1 and 7 have the struct only */
+#    define HBK_OLD_SCALER /* and no scaler that configures itself from the frames */
+#  endif
+#endif
+
 /* The hardware decoding this build can have, if any: the system's own, so that nothing is needed beyond the system. */
-#if defined(_WIN32)
+#if defined(HBK_VD_EXTERNAL)
+#  define HBK_HW_FORMAT AV_PIX_FMT_NONE /* a user's FFmpeg decodes on the processor */
+#elif defined(_WIN32)
 #  define HBK_HW_TYPE AV_HWDEVICE_TYPE_D3D11VA
 #  define HBK_HW_FORMAT AV_PIX_FMT_D3D11
 #elif defined(__APPLE__)
@@ -163,6 +174,27 @@ static int hbk_open_stream_io(hbk_vd_decoder* d)
 /* The stream to show: not a cover picture (a tag's attached picture is a video stream to FFmpeg), one this build can
    decode (the system's decoders too, if they are wanted), the largest if there are several. Returns its index or
    HBK_VD_NO_VIDEO. */
+#ifdef HBK_VD_EXTERNAL
+static int hbk_is_external_codec(enum AVCodecID id)
+{
+    return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC;
+}
+
+/* A user's FFmpeg has network protocols and playlists, and a video can come from anywhere: it opens the containers
+   Hibiki's own build does, from a file or the caller's stream, and no decoder but the two it is here for. */
+static int hbk_restrict(AVDictionary** options)
+{
+    int result = av_dict_set(options, "format_whitelist", "matroska,mov,ogg", 0);
+    if (result >= 0) {
+        result = av_dict_set(options, "protocol_whitelist", "file", 0);
+    }
+    if (result >= 0) {
+        result = av_dict_set(options, "codec_whitelist", "h264,hevc", 0);
+    }
+    return result;
+}
+#endif
+
 static int hbk_choose_stream(const AVFormatContext* format, int system_codecs)
 {
     int best = HBK_VD_NO_VIDEO;
@@ -173,6 +205,11 @@ static int hbk_choose_stream(const AVFormatContext* format, int system_codecs)
         const AVCodecParameters* parameters = stream->codecpar;
         int64_t area;
 
+#ifdef HBK_VD_EXTERNAL
+        if (!hbk_is_external_codec(parameters->codec_id)) {
+            continue;
+        }
+#endif
         if (parameters->codec_type != AVMEDIA_TYPE_VIDEO || (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0 ||
             parameters->width <= 0 || parameters->height <= 0 ||
             (avcodec_find_decoder(parameters->codec_id) == NULL &&
@@ -398,7 +435,18 @@ static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_heig
         }
         url = "";
     }
+#ifdef HBK_VD_EXTERNAL
+    {
+        AVDictionary* options = NULL;
+        result = hbk_restrict(&options);
+        if (result >= 0) {
+            result = avformat_open_input(&d->format, url, NULL, &options);
+        }
+        av_dict_free(&options);
+    }
+#else
     result = avformat_open_input(&d->format, url, NULL, NULL);
+#endif
     if (result < 0) {
         return result;
     }
@@ -450,16 +498,26 @@ static int hbk_new(hbk_vd_decoder** out)
     d->ahead = av_frame_alloc();
     d->target_frame = av_frame_alloc();
     d->readback = av_frame_alloc();
-    d->scaler = sws_alloc_context();
     if (d->packet == NULL || d->frame == NULL || d->held == NULL || d->ahead == NULL || d->target_frame == NULL ||
-        d->readback == NULL || d->scaler == NULL) {
+        d->readback == NULL) {
+        hbk_vd_close(d);
+        return AVERROR(ENOMEM);
+    }
+#ifndef HBK_OLD_SCALER
+    d->scaler = sws_alloc_context();
+    if (d->scaler == NULL) {
         hbk_vd_close(d);
         return AVERROR(ENOMEM);
     }
     /* No SWS_ACCURATE_RND and the like: this is for the screen, thirty times a second. The frames carry their own
        colour space and range, which the scaler reads from them. */
+#if LIBSWSCALE_VERSION_MAJOR < 10
+    d->scaler->flags = SWS_BILINEAR; /* FFmpeg 8 */
+#else
     d->scaler->scaler = SWS_SCALE_BILINEAR;
+#endif
     d->scaler->threads = 0;
+#endif
     *out = d;
     return 0;
 }
@@ -484,6 +542,11 @@ int32_t hbk_vd_decoder_for(const char* codec)
     if (descriptor == NULL) {
         return HBK_VD_DECODER_NONE;
     }
+#ifdef HBK_VD_EXTERNAL
+    return hbk_is_external_codec(descriptor->id) && avcodec_find_decoder(descriptor->id) != NULL
+        ? HBK_VD_DECODER_SYSTEM
+        : HBK_VD_DECODER_NONE;
+#endif
     if (avcodec_find_decoder(descriptor->id) != NULL) {
         return HBK_VD_DECODER_BUNDLED;
     }
@@ -554,7 +617,11 @@ void hbk_vd_close(hbk_vd_decoder* decoder)
     if (decoder == NULL) {
         return;
     }
+#ifdef HBK_OLD_SCALER
+    sws_freeContext(decoder->scaler);
+#else
     sws_free_context(&decoder->scaler);
+#endif
     av_frame_free(&decoder->readback);
     av_frame_free(&decoder->target_frame);
     av_frame_free(&decoder->ahead);
@@ -758,7 +825,21 @@ static int hbk_convert(hbk_vd_decoder* d, AVFrame* picture, uint8_t* bgra, int32
     /* The same as the source's, so that the scaler converts the colours and does not also change the transfer function. */
     target->color_primaries = picture->color_primaries;
     target->color_trc = picture->color_trc;
+#ifdef HBK_OLD_SCALER
+    /* Remade only when the picture's size or format changes. It is told the colours, which it does not read itself. */
+    d->scaler = sws_getCachedContext(d->scaler, picture->width, picture->height, picture->format, target->width,
+                                     target->height, AV_PIX_FMT_BGRA, SWS_BILINEAR, NULL, NULL, NULL);
+    if (d->scaler == NULL) {
+        return AVERROR(EINVAL);
+    }
+    sws_setColorspaceDetails(d->scaler, sws_getCoefficients(picture->colorspace),
+                             picture->color_range == AVCOL_RANGE_JPEG, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0,
+                             1 << 16, 1 << 16);
+    return sws_scale(d->scaler, (const uint8_t* const*)picture->data, picture->linesize, 0, picture->height,
+                     target->data, target->linesize);
+#else
     return sws_scale_frame(d->scaler, target, picture);
+#endif
 }
 
 int32_t hbk_vd_read(hbk_vd_decoder* decoder, uint8_t* bgra, int32_t stride, int64_t* time, int64_t* duration,

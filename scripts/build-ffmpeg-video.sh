@@ -359,3 +359,8 @@ EOF
 
     echo "Copied FFmpeg, dav1d and the wrapper to $target"
 done
+
+# The wrappers for an FFmpeg of the user's (Linux only for now).
+case " ${targets[*]} " in
+    *" linux-x64 "*) "$root/scripts/build-video-external.sh" ;;
+esac
