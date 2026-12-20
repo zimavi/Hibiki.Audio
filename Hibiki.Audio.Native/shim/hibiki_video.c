@@ -40,6 +40,7 @@ typedef struct SwsContext SwsContext; /* FFmpeg 6.1 and 7 have the struct only *
 
 /* The wrapper's own constant, written out so that the header needs no FFmpeg include. */
 _Static_assert(HBK_VD_NO_VIDEO == AVERROR_STREAM_NOT_FOUND, "HBK_VD_NO_VIDEO is AVERROR_STREAM_NOT_FOUND");
+_Static_assert(HBK_VD_NO_DECODER == AVERROR_DECODER_NOT_FOUND, "HBK_VD_NO_DECODER is AVERROR_DECODER_NOT_FOUND");
 
 struct hbk_vd_decoder {
     AVFormatContext* format;
@@ -172,8 +173,8 @@ static int hbk_open_stream_io(hbk_vd_decoder* d)
 }
 
 /* The stream to show: not a cover picture (a tag's attached picture is a video stream to FFmpeg), one this build can
-   decode (the system's decoders too, if they are wanted), the largest if there are several. Returns its index or
-   HBK_VD_NO_VIDEO. */
+   decode (the system's decoders too, if they are wanted), the largest if there are several. Returns its index,
+   HBK_VD_NO_DECODER when there is a video that nothing here decodes, or else HBK_VD_NO_VIDEO. */
 #ifdef HBK_VD_EXTERNAL
 static int hbk_is_external_codec(enum AVCodecID id)
 {
@@ -199,6 +200,7 @@ static int hbk_choose_stream(const AVFormatContext* format, int system_codecs)
 {
     int best = HBK_VD_NO_VIDEO;
     int64_t best_area = 0;
+    int undecodable = 0;
 
     for (unsigned i = 0; i < format->nb_streams; i++) {
         const AVStream* stream = format->streams[i];
@@ -211,9 +213,12 @@ static int hbk_choose_stream(const AVFormatContext* format, int system_codecs)
         }
 #endif
         if (parameters->codec_type != AVMEDIA_TYPE_VIDEO || (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0 ||
-            parameters->width <= 0 || parameters->height <= 0 ||
-            (avcodec_find_decoder(parameters->codec_id) == NULL &&
-             !(system_codecs && hbk_system_has(parameters->codec_id)))) {
+            parameters->width <= 0 || parameters->height <= 0) {
+            continue;
+        }
+        if (avcodec_find_decoder(parameters->codec_id) == NULL &&
+            !(system_codecs && hbk_system_has(parameters->codec_id))) {
+            undecodable = 1;
             continue;
         }
         area = (int64_t)parameters->width * parameters->height;
@@ -222,7 +227,7 @@ static int hbk_choose_stream(const AVFormatContext* format, int system_codecs)
             best_area = area;
         }
     }
-    return best;
+    return best == HBK_VD_NO_VIDEO && undecodable ? HBK_VD_NO_DECODER : best;
 }
 
 /* The size of the pictures: the video's own, or reduced to fit the box. */
@@ -314,7 +319,7 @@ static int hbk_open_system(hbk_vd_decoder* d)
     int result;
 
     if (hbk_system_open(stream->codecpar, stream->time_base, &d->system) < 0) {
-        return HBK_VD_NO_VIDEO;
+        return HBK_VD_NO_DECODER;
     }
     if (!d->info.can_seek) {
         return 0;
@@ -322,7 +327,7 @@ static int hbk_open_system(hbk_vd_decoder* d)
     result = hbk_decode(d);
     av_frame_unref(d->frame);
     if (result < 0) {
-        return hbk_io_error(d) < 0 ? hbk_io_error(d) : HBK_VD_NO_VIDEO;
+        return hbk_io_error(d) < 0 ? hbk_io_error(d) : HBK_VD_NO_DECODER;
     }
     return hbk_seek_to(d, 0);
 }

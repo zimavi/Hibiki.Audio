@@ -32,7 +32,7 @@ public static class VideoProbe
             if (result == 0)
                 return VideoNative.Describe(handle);
 
-            return result is NativeMethods.NoVideo or NativeMethods.InvalidData
+            return result is NativeMethods.NoVideo or NativeMethods.NoDecoder or NativeMethods.InvalidData
                 ? null
                 : throw VideoNative.Failure(result, source, input);
         }

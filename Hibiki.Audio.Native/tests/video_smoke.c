@@ -249,10 +249,10 @@ static void check_system_codec(const char* name, const char* codec)
 
     path_of(path, sizeof path, name);
     CHECK(who != HBK_VD_DECODER_BUNDLED);
-    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_DECODER);
     if (who != HBK_VD_DECODER_SYSTEM) {
         printf("%s: the system has no decoder, not tested\n", name);
-        CHECK(hbk_vd_open_file(path, 0, 0, HBK_VD_SYSTEM_CODECS, NULL, &d) == HBK_VD_NO_VIDEO);
+        CHECK(hbk_vd_open_file(path, 0, 0, HBK_VD_SYSTEM_CODECS, NULL, &d) == HBK_VD_NO_DECODER);
         return;
     }
     check_whole_clip(name, codec, 320, 180, HBK_VD_SYSTEM_CODECS);
@@ -281,9 +281,10 @@ static void check_no_video(void)
     CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
     CHECK(d == NULL);
 
-    /* A video this build cannot decode (H.264) is no video, not some other failure. */
+    /* A video this build cannot decode (H.264) is not some other failure, and not "no video" either: a user's FFmpeg is
+       only worth loading for it. */
     path_of(path, sizeof path, "h264.mp4");
-    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);
+    CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_DECODER);
     CHECK(d == NULL);
 
     path_of(path, sizeof path, "make-fixtures.sh");
@@ -518,7 +519,7 @@ int main(int argc, char** argv)
         char path[512];
         hbk_vd_decoder* d = NULL;
         path_of(path, sizeof path, "h264-10bit.mp4");
-        CHECK(hbk_vd_open_file(path, 0, 0, HBK_VD_SYSTEM_CODECS, NULL, &d) == HBK_VD_NO_VIDEO);
+        CHECK(hbk_vd_open_file(path, 0, 0, HBK_VD_SYSTEM_CODECS, NULL, &d) == HBK_VD_NO_DECODER);
     }
     check_stream(1);
     check_stream(0);

@@ -8,7 +8,7 @@ namespace Hibiki.Audio.Video.Interop;
 internal static class NativeMethods
 {
     /// <summary>Must equal HBK_VD_ABI_VERSION in the header.</summary>
-    public const int AbiVersion = 3;
+    public const int AbiVersion = 4;
 
     public const int CodecCapacity = 32;
 
@@ -19,6 +19,7 @@ internal static class NativeMethods
     // The same FFmpeg error codes as the header documents; they are the same on every system supported.
     public const int NoSuchFile = -2;               // AVERROR(ENOENT)
     public const int NoVideo = -1381258232;         // HBK_VD_NO_VIDEO
+    public const int NoDecoder = -1128613112;       // HBK_VD_NO_DECODER
     public const int Cancelled = -1414092869;       // AVERROR_EXIT
     public const int InvalidData = -1094995529;     // AVERROR_INVALIDDATA
 

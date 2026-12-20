@@ -90,7 +90,7 @@ public sealed unsafe class VideoDecoder : IDisposable
         {
             handle.Dispose();
             input?.Release(); // the stream itself stays the caller's
-            throw result == NativeMethods.NoVideo
+            throw result is NativeMethods.NoVideo or NativeMethods.NoDecoder
                 ? new NotSupportedException("The source has no video this build can decode.")
                 : VideoNative.Failure(result, source, input);
         }

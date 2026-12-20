@@ -12,14 +12,14 @@ internal static unsafe class VideoNative
     /// <summary>
     /// Opens the source and returns FFmpeg's result; on 0 the handle is live. A stream source comes with its input, which the
     /// caller must Release or Close after closing the handle. Hibiki's own FFmpeg is tried first; a video it cannot decode
-    /// goes to the user's, when the options ask for one and the source can go back to its start.
+    /// goes to the user's (a source with no video at all does not: that would load a whole FFmpeg for nothing), when the options ask for one and the source can go back to its start.
     /// </summary>
     public static int Open(VideoSource source, int maxWidth, int maxHeight, VideoOptions options, int flags,
         CancellationToken cancellationToken, out DecoderHandle handle, out StreamInput? input)
     {
         var start = source.Stream is { CanSeek: true } seekable ? seekable.Position : 0;
         var result = Open(VideoApi.Bundled, source, maxWidth, maxHeight, flags, cancellationToken, out handle, out input);
-        if (result != NativeMethods.NoVideo || source.Stream is { CanSeek: false } || ExternalFFmpeg.For(options) is not { } user)
+        if (result != NativeMethods.NoDecoder || source.Stream is { CanSeek: false } || ExternalFFmpeg.For(options) is not { } user)
             return result;
 
         handle.Dispose();

@@ -28,13 +28,18 @@ extern "C" {
 #endif
 
 /* Changes whenever anything below changes incompatibly. The managed side refuses a library that disagrees. */
-#define HBK_VD_ABI_VERSION 3
+#define HBK_VD_ABI_VERSION 4
 
 #define HBK_VD_CODEC_CAPACITY 32
 
-/* What the open functions return for a source that has no video a decoder here can show: no video stream, only cover
-   pictures, or a codec this build does not have. It is FFmpeg's AVERROR_STREAM_NOT_FOUND. */
+/* What the open functions return for a source that has no video to show: no video stream, or only cover pictures. It is
+   FFmpeg's AVERROR_STREAM_NOT_FOUND. */
 #define HBK_VD_NO_VIDEO (-1381258232)
+
+/* ... and for a source that has a video stream, but of a codec that no decoder here (or, if wanted, the system's) takes,
+   or that the system's decoder refused. It is FFmpeg's AVERROR_DECODER_NOT_FOUND. A user's FFmpeg is worth loading for this
+   and not for the one above. */
+#define HBK_VD_NO_DECODER (-1128613112)
 
 /* What the flags of the open functions ask for. */
 #define HBK_VD_HARDWARE 1      /* decoding by the graphics hardware */
@@ -84,7 +89,7 @@ HBK_VD_API int32_t hbk_vd_decoder_for(const char* codec);
    hbk_vd_info.hardware says which. It needs a source that can seek: a stream that cannot is decoded by the processor.
    Hardware pictures are copied back to ordinary memory before they are converted.
    HBK_VD_SYSTEM_CODECS also shows H.264 and HEVC, where the system has a decoder for them; it runs on the processor, and
-   HBK_VD_HARDWARE does not apply to it. A video the decoder refuses is HBK_VD_NO_VIDEO, found by decoding its first
+   HBK_VD_HARDWARE does not apply to it. A video the decoder refuses is HBK_VD_NO_DECODER, found by decoding its first
    picture; in a stream that cannot seek it is found only on reading.
    cancel may be NULL. Another thread stops the open by setting it to non-zero: it takes effect at the next read, and the
    open then fails or, if it was all but done, may still succeed. Not looked at after the call returns. */
