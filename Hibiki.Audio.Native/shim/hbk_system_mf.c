@@ -8,6 +8,8 @@
 
 #include <windows.h>
 #include <combaseapi.h>
+#include <d3d10.h> /* ID3D10Multithread */
+#include <d3d11.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -28,7 +30,8 @@
     X(MFTEnumEx)            \
     X(MFCreateMediaType)    \
     X(MFCreateSample)       \
-    X(MFCreateAlignedMemoryBuffer)
+    X(MFCreateAlignedMemoryBuffer) \
+    X(MFCreateDXGIDeviceManager)
 
 #define HBK_DECLARE(name) static __typeof__(&name) p##name;
 HBK_MF_FUNCTIONS(HBK_DECLARE)
@@ -40,6 +43,8 @@ struct hbk_system {
     IMFTransform* transform;
     AVBSFContext* filter;  /* from the container's framing of H.264 and HEVC to the start codes the decoder wants */
     IMFSample* output;     /* ours, when the decoder does not bring its own */
+    IMFDXGIDeviceManager* manager; /* holds the graphics device the decoder is given, or NULL */
+    int hardware;          /* a picture came out of it */
     AVRational time_base;  /* of the packets and the pictures */
     int ten_bit;
     int width, height;     /* of the picture shown */
@@ -128,6 +133,71 @@ static void hbk_colours(hbk_system* s, IMFMediaType* type)
         SUCCEEDED(IMFMediaType_GetUINT32(type, &MF_MT_VIDEO_NOMINAL_RANGE, &value))) {
         s->range = value == MFNominalRange_0_255 ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
     }
+}
+
+/* Gives the decoder a Direct3D 11 device to decode with. Without one, or with a decoder that takes none, it stays on the
+   processor. A negative error leaves the decoder unfit for use. */
+static int hbk_give_device(hbk_system* s)
+{
+    HMODULE library = LoadLibraryExW(L"d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32); /* never unloaded */
+    PFN_D3D11_CREATE_DEVICE create =
+        library != NULL ? (PFN_D3D11_CREATE_DEVICE)(void*)GetProcAddress(library, "D3D11CreateDevice") : NULL;
+    IMFAttributes* attributes = NULL;
+    IMFDXGIDeviceManager* manager = NULL;
+    ID3D11Device* device = NULL;
+    ID3D10Multithread* threads = NULL;
+    UINT32 aware = 0;
+    UINT token = 0;
+    int result = 0;
+
+    if (SUCCEEDED(IMFTransform_GetAttributes(s->transform, &attributes))) {
+        IMFAttributes_GetUINT32(attributes, &MF_SA_D3D11_AWARE, &aware);
+        IMFAttributes_Release(attributes);
+    }
+    if (!aware || create == NULL ||
+        FAILED(create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0,
+                      D3D11_SDK_VERSION, &device, NULL, NULL))) {
+        return 0;
+    }
+    /* The decoder uses the device from threads of its own. */
+    if (SUCCEEDED(ID3D11Device_QueryInterface(device, &IID_ID3D10Multithread, (void**)&threads))) {
+        ID3D10Multithread_SetMultithreadProtected(threads, TRUE);
+        ID3D10Multithread_Release(threads);
+        if (SUCCEEDED(pMFCreateDXGIDeviceManager(&token, &manager)) &&
+            SUCCEEDED(IMFDXGIDeviceManager_ResetDevice(manager, (IUnknown*)device, token))) {
+            if (SUCCEEDED(IMFTransform_ProcessMessage(s->transform, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)manager))) {
+                s->manager = manager;
+                manager = NULL;
+            } else {
+                result = AVERROR(ENOSYS);
+            }
+        }
+        if (manager != NULL) {
+            IMFDXGIDeviceManager_Release(manager);
+        }
+    }
+    ID3D11Device_Release(device); /* the manager keeps it */
+    return result;
+}
+
+/* The rows of the texture a picture of the graphics card is in, or 0 for a picture in ordinary memory. */
+static int hbk_texture_lines(IMFMediaBuffer* buffer)
+{
+    IMFDXGIBuffer* surface = NULL;
+    ID3D11Texture2D* texture = NULL;
+    D3D11_TEXTURE2D_DESC description;
+    int lines = 0;
+
+    if (FAILED(IMFMediaBuffer_QueryInterface(buffer, &IID_IMFDXGIBuffer, (void**)&surface))) {
+        return 0;
+    }
+    if (SUCCEEDED(IMFDXGIBuffer_GetResource(surface, &IID_ID3D11Texture2D, (void**)&texture))) {
+        ID3D11Texture2D_GetDesc(texture, &description);
+        lines = (int)description.Height;
+        ID3D11Texture2D_Release(texture);
+    }
+    IMFDXGIBuffer_Release(surface);
+    return lines;
 }
 
 /* Takes the decoder's first offer of 8 or 10 bit 4:2:0 and notes how its pictures are laid out. */
@@ -246,7 +316,7 @@ static int hbk_start_filter(hbk_system* s, const AVCodecParameters* parameters)
                : AVERROR(ENOSYS);
 }
 
-static int hbk_start_transform(hbk_system* s, const AVCodecParameters* parameters, const GUID* subtype)
+static int hbk_start_transform(hbk_system* s, const AVCodecParameters* parameters, const GUID* subtype, int hardware)
 {
     IMFMediaType* type = NULL;
     HRESULT hr;
@@ -254,6 +324,10 @@ static int hbk_start_transform(hbk_system* s, const AVCodecParameters* parameter
     hbk_find(subtype, &s->transform);
     if (s->transform == NULL) {
         return AVERROR_DECODER_NOT_FOUND;
+    }
+    /* Before the types, which the decoder checks against the device. */
+    if (hardware && hbk_give_device(s) < 0) {
+        return AVERROR(ENOSYS);
     }
     if (FAILED(pMFCreateMediaType(&type))) {
         return AVERROR(ENOMEM);
@@ -270,7 +344,12 @@ static int hbk_start_transform(hbk_system* s, const AVCodecParameters* parameter
     return hbk_output(s);
 }
 
-int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, hbk_system** out)
+int hbk_system_hardware(const hbk_system* s)
+{
+    return s->hardware;
+}
+
+int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, int hardware, hbk_system** out)
 {
     const GUID* subtype = hbk_subtype(parameters->codec_id);
     hbk_system* s;
@@ -291,7 +370,7 @@ int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, h
 
     result = hbk_start_filter(s, parameters);
     if (result >= 0) {
-        result = hbk_start_transform(s, parameters, subtype);
+        result = hbk_start_transform(s, parameters, subtype, hardware);
     }
     if (result < 0) {
         hbk_system_close(&s);
@@ -386,11 +465,16 @@ static int hbk_picture(hbk_system* s, IMFSample* sample, AVFrame* frame)
     DWORD length = 0;
     LONGLONG time = 0;
     const int bytes = s->ten_bit ? 2 : 1;
+    int texture_lines;
+    int lines;
     int result;
 
     if (FAILED(IMFSample_ConvertToContiguousBuffer(sample, &buffer))) {
         return AVERROR(ENOMEM);
     }
+    /* The colour plane follows all the rows of the brightness one, which a texture may pad further than the type says. */
+    texture_lines = s->manager != NULL ? hbk_texture_lines(buffer) : 0;
+    lines = texture_lines > 0 ? texture_lines : s->lines;
     /* A buffer of a picture's own shape knows the length of its rows; a plain one has the media type's. */
     if (SUCCEEDED(IMFMediaBuffer_QueryInterface(buffer, &IID_IMF2DBuffer, (void**)&flat)) &&
         FAILED(IMF2DBuffer_Lock2D(flat, &data, &pitch))) {
@@ -398,6 +482,10 @@ static int hbk_picture(hbk_system* s, IMFSample* sample, AVFrame* frame)
         flat = NULL;
     }
     if (flat == NULL) {
+        if (texture_lines > 0) {
+            IMFMediaBuffer_Release(buffer);
+            return AVERROR_EXTERNAL; /* its rows are of no known length */
+        }
         pitch = s->stride;
         if (FAILED(IMFMediaBuffer_Lock(buffer, &data, NULL, &length)) ||
             (int64_t)length < (int64_t)s->stride * s->lines * 3 / 2) {
@@ -414,7 +502,7 @@ static int hbk_picture(hbk_system* s, IMFSample* sample, AVFrame* frame)
         av_image_copy_plane(frame->data[0], frame->linesize[0], data + (ptrdiff_t)s->top * pitch + s->left * bytes,
                             pitch, s->width * bytes, s->height);
         av_image_copy_plane(frame->data[1], frame->linesize[1],
-                            data + (ptrdiff_t)(s->lines + s->top / 2) * pitch + s->left * bytes, pitch,
+                            data + (ptrdiff_t)(lines + s->top / 2) * pitch + s->left * bytes, pitch,
                             (s->width + 1) / 2 * 2 * bytes, (s->height + 1) / 2);
     }
 
@@ -428,6 +516,7 @@ static int hbk_picture(hbk_system* s, IMFSample* sample, AVFrame* frame)
     if (result < 0) {
         return result;
     }
+    s->hardware |= texture_lines > 0;
 
     frame->time_base = s->time_base;
     frame->best_effort_timestamp = SUCCEEDED(IMFSample_GetSampleTime(sample, &time))
@@ -508,6 +597,9 @@ void hbk_system_close(hbk_system** system)
     }
     if (s->transform != NULL) {
         IMFTransform_Release(s->transform);
+    }
+    if (s->manager != NULL) {
+        IMFDXGIDeviceManager_Release(s->manager);
     }
     av_bsf_free(&s->filter);
     av_freep(system);

@@ -151,8 +151,15 @@ static int hbk_start_session(hbk_system* s, const AVCodecParameters* parameters)
     return status == noErr ? 0 : AVERROR(ENOSYS);
 }
 
-int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, hbk_system** out)
+int hbk_system_hardware(const hbk_system* system)
 {
+    (void)system; /* VideoToolbox chooses for itself, and is not asked what it chose */
+    return 0;
+}
+
+int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, int hardware, hbk_system** out)
+{
+    (void)hardware;
     hbk_system* s;
     int result;
 

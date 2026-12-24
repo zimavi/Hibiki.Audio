@@ -22,8 +22,8 @@ public sealed class VideoOptions
     /// <summary>
     /// Also shows H.264 and HEVC with what the system has (see <see cref="VideoSupport.DecoderFor(string, VideoOptions)"/>):
     /// the operating system's own decoders on Windows and macOS, the installed FFmpeg (6.1 to 9) on Linux.
-    /// <see cref="HardwareDecoding"/> does not apply to Windows's decoders, which run on the processor, or to macOS's,
-    /// which chooses for itself.
+    /// <see cref="HardwareDecoding"/> applies to Windows's decoders too. macOS's chooses for itself, whatever is asked, and
+    /// <see cref="VideoInfo.UsesHardware"/> is false there.
     /// </summary>
     public bool SystemCodecs { get; init; }
 

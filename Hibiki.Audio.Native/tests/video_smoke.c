@@ -240,6 +240,46 @@ static void check_hardware(void)
     }
 }
 
+/* The system's decoder gives the same first picture, all over, with the hardware as without: the two pad 180 lines
+   differently, and a plane taken from the wrong place would show at the edges. */
+static void check_same_picture(const char* name)
+{
+    char path[512];
+    picture p[2];
+    int filled = 0;
+
+    path_of(path, sizeof path, name);
+    for (int i = 0; i < 2; i++) {
+        hbk_vd_decoder* d = NULL;
+        hbk_vd_info info;
+
+        CHECK(hbk_vd_open_file(path, 0, 0, HBK_VD_SYSTEM_CODECS | (i ? HBK_VD_HARDWARE : 0), NULL, &d) == 0);
+        if (d == NULL) {
+            break;
+        }
+        hbk_vd_get_info(d, &info);
+        if (i) {
+            printf("%s: %s\n", name, info.hardware ? "by the hardware" : "by the processor");
+        }
+        alloc_picture(&p[i], &info);
+        filled++;
+        CHECK(read_picture(d, &p[i]) == 1);
+        hbk_vd_close(d);
+    }
+    if (filled == 2) {
+        const size_t size = (size_t)320 * 180 * 4;
+        size_t differing = 0;
+
+        for (size_t at = 0; at < size; at++) {
+            differing += abs((int)p[0].pixels[at] - (int)p[1].pixels[at]) > 12;
+        }
+        CHECK(differing < size / 100);
+    }
+    for (int i = 0; i < filled; i++) {
+        free(p[i].pixels);
+    }
+}
+
 /* H.264 and HEVC are the system's to decode: nothing without asking for it, and nothing where it has no decoder. */
 static void check_system_codec(const char* name, const char* codec)
 {
@@ -257,8 +297,10 @@ static void check_system_codec(const char* name, const char* codec)
     }
     check_whole_clip(name, codec, 320, 180, HBK_VD_SYSTEM_CODECS);
     check_seeking(name, HBK_VD_SYSTEM_CODECS);
-    /* The hardware is not the system decoder's to be asked for, and asking does no harm. */
+    /* The same with the graphics hardware asked for, whether or not there is any. */
     check_whole_clip(name, codec, 320, 180, HBK_VD_SYSTEM_CODECS | HBK_VD_HARDWARE);
+    check_seeking(name, HBK_VD_SYSTEM_CODECS | HBK_VD_HARDWARE);
+    check_same_picture(name);
 }
 
 static void check_no_video_file(void)

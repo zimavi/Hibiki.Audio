@@ -89,8 +89,8 @@ HBK_VD_API int32_t hbk_vd_decoder_for(const char* codec);
    Windows and VAAPI or else NVDEC on Linux, where that FFmpeg was built with them; anything else, and any failure of it, is decoded by the processor, and
    hbk_vd_info.hardware says which. It needs a source that can seek: a stream that cannot is decoded by the processor.
    Hardware pictures are copied back to ordinary memory before they are converted.
-   HBK_VD_SYSTEM_CODECS also shows H.264 and HEVC, where the system has a decoder for them; it runs on the processor, and
-   HBK_VD_HARDWARE does not apply to it (on Linux it is a user's FFmpeg, above). A video the decoder refuses is HBK_VD_NO_DECODER, found by decoding its first
+   HBK_VD_SYSTEM_CODECS also shows H.264 and HEVC, where the system has a decoder for them; HBK_VD_HARDWARE applies to it too: Windows's decodes through
+   Direct3D 11 where it can, macOS's chooses for itself and does not say, and Linux's is a user's FFmpeg, above. A video the decoder refuses is HBK_VD_NO_DECODER, found by decoding its first
    picture; in a stream that cannot seek it is found only on reading.
    cancel may be NULL. Another thread stops the open by setting it to non-zero: it takes effect at the next read, and the
    open then fails or, if it was all but done, may still succeed. Not looked at after the call returns. */

@@ -318,14 +318,14 @@ static int hbk_seek_to(hbk_vd_decoder* decoder, int64_t time);
 static int hbk_decode(hbk_vd_decoder* d);
 static int hbk_io_error(const hbk_vd_decoder* d);
 
-/* Opens the system's decoder, for a codec there is no other for. Only the first picture shows that it takes the video,
-   which is asked of a source that can go back to its start afterwards. */
-static int hbk_open_system(hbk_vd_decoder* d)
+/* One go at the system's decoder. Only the first picture shows that it takes the video, which is asked of a source that
+   can go back to its start afterwards. */
+static int hbk_start_system(hbk_vd_decoder* d, int hardware)
 {
     const AVStream* stream = d->format->streams[d->stream];
     int result;
 
-    if (hbk_system_open(stream->codecpar, stream->time_base, &d->system) < 0) {
+    if (hbk_system_open(stream->codecpar, stream->time_base, hardware, &d->system) < 0) {
         return HBK_VD_NO_DECODER;
     }
     if (!d->info.can_seek) {
@@ -336,7 +336,29 @@ static int hbk_open_system(hbk_vd_decoder* d)
     if (result < 0) {
         return hbk_io_error(d) < 0 ? hbk_io_error(d) : HBK_VD_NO_DECODER;
     }
+    d->info.hardware = hbk_system_hardware(d->system);
     return hbk_seek_to(d, 0);
+}
+
+/* Opens the system's decoder, for a codec there is no other for: with the graphics hardware if asked for, and without it
+   if that does not get as far as a picture. */
+static int hbk_open_system(hbk_vd_decoder* d, int hardware)
+{
+    int result;
+
+    /* As for FFmpeg's decoders, the way back from a failed try is a seek. */
+    if (hardware && d->info.can_seek) {
+        result = hbk_start_system(d, 1);
+        if (result != HBK_VD_NO_DECODER) {
+            return result;
+        }
+        hbk_system_close(&d->system);
+        result = hbk_seek_to(d, 0);
+        if (result < 0) {
+            return result;
+        }
+    }
+    return hbk_start_system(d, 0);
 }
 
 /* Offers the hardware's kind of picture and nothing else: a decoder that then has no other is for the processor to open. */
@@ -483,7 +505,7 @@ static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_heig
     hbk_fill_info(d, max_width, max_height);
 
     if (avcodec_find_decoder(d->format->streams[d->stream]->codecpar->codec_id) == NULL) {
-        return hbk_open_system(d); /* it was chosen, so the system's decoders are wanted and have one */
+        return hbk_open_system(d, (flags & HBK_VD_HARDWARE) != 0); /* it was chosen, so the system's decoders are wanted and have one */
     }
 
     /* The hardware's way back to the start is a seek, which a stream that cannot seek has not got. */

@@ -176,7 +176,7 @@ EOF
             bsfs=(h264_mp4toannexb hevc_mp4toannexb)
             options+=("--enable-bsf=$(join "${bsfs[@]}")")
             system_sources=("$root/Hibiki.Audio.Native/shim/hbk_system_mf.c")
-            system_libraries=(-lmfuuid -lole32)
+            system_libraries=(-lmfuuid -ldxguid -lole32)
             ;;
         osx-arm64)
             # So that the libraries find each other in the folder they are in.

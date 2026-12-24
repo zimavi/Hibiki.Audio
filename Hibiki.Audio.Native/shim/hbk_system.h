@@ -16,8 +16,12 @@ typedef struct hbk_system hbk_system;
 /* Whether the system has a decoder for the codec. A decoder found may still refuse a particular video. */
 int hbk_system_has(enum AVCodecID id);
 
-/* time_base is the unit of the packets' time stamps, and of the pictures'. */
-int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, hbk_system** out);
+/* time_base is the unit of the packets' time stamps, and of the pictures'. hardware asks for the graphics card (Windows;
+   macOS chooses for itself): where there is none to be had, the processor decodes. */
+int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, int hardware, hbk_system** out);
+
+/* Whether a picture so far came out of the graphics card, where that can be told (Windows). */
+int hbk_system_hardware(const hbk_system* system);
 
 /* 0 or a negative FFmpeg error. The packet's data may be taken, as avcodec_send_packet does not: unref it afterwards. */
 int hbk_system_send(hbk_system* system, AVPacket* packet);
@@ -34,13 +38,17 @@ void hbk_system_close(hbk_system** system);
 
 static inline int hbk_system_has(enum AVCodecID id) { (void)id; return 0; }
 
-static inline int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, hbk_system** out)
+static inline int hbk_system_open(const AVCodecParameters* parameters, AVRational time_base, int hardware,
+                                  hbk_system** out)
 {
     (void)parameters;
     (void)time_base;
+    (void)hardware;
     (void)out;
     return AVERROR_DECODER_NOT_FOUND;
 }
+
+static inline int hbk_system_hardware(const hbk_system* system) { (void)system; return 0; }
 
 static inline int hbk_system_send(hbk_system* system, AVPacket* packet)
 {

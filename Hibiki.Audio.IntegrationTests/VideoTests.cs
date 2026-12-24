@@ -374,6 +374,29 @@ public sealed class VideoTests
         Assert.True(IsBlue(later));
     }
 
+    [Theory]
+    [InlineData("h264-hd.mp4", "h264")]
+    [InlineData("hevc-hd.mp4", "hevc")]
+    public void The_systems_decoders_give_the_same_pictures_with_the_hardware(string clip, string codec)
+    {
+        Assert.SkipWhen(VideoSupport.DecoderFor(codec) != VideoDecoderKind.System, $"This system has no {codec} decoder.");
+
+        var clock = new Clock();
+        using var decoder = Open(clip, clock, new VideoOptions { SystemCodecs = true, HardwareDecoding = true });
+
+        // Only Windows says; which machines have it, as for the hardware test above.
+        if (Environment.GetEnvironmentVariable("HIBIKI_EXPECT_HARDWARE") == "1" && OperatingSystem.IsWindows())
+            Assert.True(decoder.Info.UsesHardware);
+
+        using var frame = Next(decoder);
+        Assert.True(IsRed(frame));
+
+        clock.Now = TimeSpan.FromSeconds(0.25);
+        decoder.Seek(clock.Now);
+        using var later = NextAt(decoder, TimeSpan.FromSeconds(0.2));
+        Assert.True(IsRed(later));
+    }
+
     [Fact]
     public void Ten_bit_H264_is_refused_and_not_given_to_the_systems_decoder()
     {
