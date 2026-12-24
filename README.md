@@ -49,6 +49,8 @@ it to you as BGRA frames that follow a clock you give it, usually `engine.Positi
 engine, is not part of `Hibiki.Audio.Full`, and brings its own second FFmpeg build. It decodes in software, or, with
 `VideoOptions.HardwareDecoding`, VP9 and AV1 on the graphics hardware through Direct3D 11 on Windows and VideoToolbox on
 macOS (not on Linux); where that cannot be had it falls back to software, and `VideoInfo.UsesHardware` says which.
+With an FFmpeg of the user's (see below) it also asks for H.264 and HEVC on the hardware: Direct3D 11 on Windows,
+VAAPI or else NVDEC on Linux, where that FFmpeg was built with them.
 Drawing the frames is up to the application.
 
 The package ships no H.264 or HEVC decoder. With `VideoOptions.SystemCodecs` it uses the operating system's own where

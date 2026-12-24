@@ -11,8 +11,9 @@ public sealed class VideoOptions
     public int MaxHeight { get; init; }
 
     /// <summary>
-    /// Asks for decoding by the graphics hardware: Direct3D 11 on Windows and VideoToolbox on macOS, for VP9 and AV1, and
-    /// nothing on Linux. Where it cannot be had, or fails on the first picture, the processor decodes and <see cref="VideoInfo.UsesHardware"/>
+    /// Asks for decoding by the graphics hardware: Direct3D 11 on Windows and VideoToolbox on macOS, for VP9 and AV1. With a
+    /// user's FFmpeg also for H.264 and HEVC, where it was built with it: Direct3D 11 on Windows, VAAPI or else NVDEC on
+    /// Linux (the installed FFmpeg that <see cref="SystemCodecs"/> uses there included). Where it cannot be had, or fails on the first picture, the processor decodes and <see cref="VideoInfo.UsesHardware"/>
     /// says so. Pictures are copied back to memory, so it saves processor time and not memory bandwidth. A stream that cannot
     /// seek is always decoded by the processor.
     /// </summary>
@@ -21,8 +22,8 @@ public sealed class VideoOptions
     /// <summary>
     /// Also shows H.264 and HEVC with what the system has (see <see cref="VideoSupport.DecoderFor(string, VideoOptions)"/>):
     /// the operating system's own decoders on Windows and macOS, the installed FFmpeg (6.1 to 9) on Linux.
-    /// <see cref="HardwareDecoding"/> does not apply to them: Windows's and Linux's run on the processor, and macOS chooses
-    /// for itself.
+    /// <see cref="HardwareDecoding"/> does not apply to Windows's decoders, which run on the processor, or to macOS's,
+    /// which chooses for itself.
     /// </summary>
     public bool SystemCodecs { get; init; }
 

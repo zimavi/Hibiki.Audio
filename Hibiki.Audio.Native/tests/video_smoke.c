@@ -451,6 +451,9 @@ static int check_external(void)
     for (size_t i = 0; i < sizeof clips / sizeof clips[0]; i++) {
         check_whole_clip(clips[i].name, clips[i].codec, 320, 180, 0);
         check_seeking(clips[i].name, 0);
+        /* The same pictures whether the FFmpeg and the machine have hardware for them or not. */
+        check_whole_clip(clips[i].name, clips[i].codec, 320, 180, HBK_VD_HARDWARE);
+        check_seeking(clips[i].name, HBK_VD_HARDWARE);
     }
     path_of(path, sizeof path, "vp9.webm");
     CHECK(hbk_vd_open_file(path, 0, 0, 0, NULL, &d) == HBK_VD_NO_VIDEO);

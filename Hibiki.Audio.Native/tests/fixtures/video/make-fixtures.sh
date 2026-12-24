@@ -45,6 +45,11 @@ run -filter_complex "$system,format=yuv420p10le" -c:v libx264 -g 100 -an h264-10
 run -filter_complex "color=c=red:s=1280x720:r=5:d=0.4,$tv,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown" \
     -c:v libvpx-vp9 -b:v 200k -g 100 -an vp9-hd.webm
 
+# The same in H.264 and HEVC: for the hardware tests of a user's FFmpeg.
+run -filter_complex "color=c=red:s=1280x720:r=5:d=0.4,$tv" "${tags[@]}" -c:v libx264 -g 100 -an h264-hd.mp4
+run -filter_complex "color=c=red:s=1280x720:r=5:d=0.4,$tv" "${tags[@]}" -c:v libx265 -x265-params keyint=100:log-level=error \
+    -tag:v hvc1 -an hevc-hd.mp4
+
 # Sound and a cover picture, no video.
 run -f lavfi -i 'color=c=red:s=96x64:d=0.1' -frames:v 1 -y cover.png
 run "${tone[@]}" -i cover.png -map 0:a -map 1:v -c:a aac -c:v png -disposition:v attached_pic cover-art.m4a

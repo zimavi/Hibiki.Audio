@@ -106,6 +106,28 @@ public sealed class ExternalFFmpegTests
         Assert.Equal(!blueAfterHalf, Red(later));
     }
 
+    [Theory]
+    [InlineData("h264-hd.mp4")]
+    [InlineData("hevc-hd.mp4")]
+    public void Asking_for_the_hardware_gives_the_same_pictures(string clip)
+    {
+        var options = new VideoOptions { FFmpegFolder = Folder(), HardwareDecoding = true };
+        var clock = new Clock();
+        using var decoder = VideoDecoder.Open(VideoSource.FromFile(Clip(clip)), () => clock.Now, options, Cancel);
+
+        // The stand-in FFmpeg has no hardware decoding. Set on a machine and FFmpeg known to have it to hold them to it.
+        if (Environment.GetEnvironmentVariable("HIBIKI_EXPECT_HARDWARE") == "1")
+            Assert.True(decoder.Info.UsesHardware);
+
+        using var frame = Next(decoder);
+        Assert.True(Red(frame));
+
+        clock.Now = TimeSpan.FromSeconds(0.25);
+        decoder.Seek(clock.Now);
+        using var later = Next(decoder);
+        Assert.True(Red(later));
+    }
+
     [Fact]
     public void A_stream_is_taken_back_to_its_start_for_the_second_try()
     {

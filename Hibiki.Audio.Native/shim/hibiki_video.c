@@ -25,18 +25,24 @@ typedef struct SwsContext SwsContext; /* FFmpeg 6.1 and 7 have the struct only *
 #  endif
 #endif
 
-/* The hardware decoding this build can have, if any: the system's own, so that nothing is needed beyond the system. */
-#if defined(HBK_VD_EXTERNAL)
-#  define HBK_HW_FORMAT AV_PIX_FMT_NONE /* a user's FFmpeg decodes on the processor */
-#elif defined(_WIN32)
-#  define HBK_HW_TYPE AV_HWDEVICE_TYPE_D3D11VA
-#  define HBK_HW_FORMAT AV_PIX_FMT_D3D11
+/* The hardware decoding this build can have, tried in this order. Each is the system's own, or with a user's FFmpeg on
+   Linux whatever that FFmpeg and the machine's drivers have, so that nothing is needed to load this. */
+typedef struct {
+    enum AVHWDeviceType type;
+    enum AVPixelFormat format; /* what its pictures come out as */
+} hbk_hw;
+
+static const hbk_hw hbk_hardware[] = {
+#if defined(_WIN32)
+    { AV_HWDEVICE_TYPE_D3D11VA, AV_PIX_FMT_D3D11 },
 #elif defined(__APPLE__)
-#  define HBK_HW_TYPE AV_HWDEVICE_TYPE_VIDEOTOOLBOX
-#  define HBK_HW_FORMAT AV_PIX_FMT_VIDEOTOOLBOX
-#else
-#  define HBK_HW_FORMAT AV_PIX_FMT_NONE /* no picture has it */
+    { AV_HWDEVICE_TYPE_VIDEOTOOLBOX, AV_PIX_FMT_VIDEOTOOLBOX },
+#elif defined(HBK_VD_EXTERNAL)
+    { AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_VAAPI }, /* Intel and AMD */
+    { AV_HWDEVICE_TYPE_CUDA, AV_PIX_FMT_CUDA },   /* NVIDIA's NVDEC */
 #endif
+    { AV_HWDEVICE_TYPE_NONE, AV_PIX_FMT_NONE } /* the end; Hibiki's own build has nothing before it on Linux */
+};
 
 /* The wrapper's own constant, written out so that the header needs no FFmpeg include. */
 _Static_assert(HBK_VD_NO_VIDEO == AVERROR_STREAM_NOT_FOUND, "HBK_VD_NO_VIDEO is AVERROR_STREAM_NOT_FOUND");
@@ -58,6 +64,7 @@ struct hbk_vd_decoder {
     AVFrame* target_frame;  /* the caller's memory, described afresh for every conversion */
     AVFrame* readback;      /* a hardware picture copied to ordinary memory */
     int hardware_seen;      /* a picture came out of the hardware */
+    enum AVPixelFormat hardware_format; /* of the pictures to copy back, or AV_PIX_FMT_NONE */
     SwsContext* scaler;
     hbk_vd_info info;
     int64_t origin;         /* the container's start time, in microseconds */
@@ -332,48 +339,36 @@ static int hbk_open_system(hbk_vd_decoder* d)
     return hbk_seek_to(d, 0);
 }
 
-#ifdef HBK_HW_TYPE
 /* Offers the hardware's kind of picture and nothing else: a decoder that then has no other is for the processor to open. */
 static enum AVPixelFormat hbk_get_format(AVCodecContext* codec, const enum AVPixelFormat* formats)
 {
-    (void)codec;
+    const hbk_vd_decoder* d = codec->opaque;
+
     for (const enum AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; format++) {
-        if (*format == HBK_HW_FORMAT) {
+        if (*format == d->hardware_format) {
             return *format;
         }
     }
     return AV_PIX_FMT_NONE;
 }
 
-/* Tries to open the decoder the graphics hardware runs. Returns 0 when it does, with the source back at its start;
-   1 when it does not (this build has none for the codec, no device, or the first picture would not come out of it),
-   with nothing left of the attempt; or a negative error when the source cannot be taken back to the start. */
-static int hbk_try_hardware(hbk_vd_decoder* d)
+/* One kind of hardware: 0, 1 or a negative error, as hbk_try_hardware. */
+static int hbk_try_device(hbk_vd_decoder* d, const AVCodec* codec, const hbk_hw* hardware)
 {
     const AVStream* stream = d->format->streams[d->stream];
-    const enum AVCodecID id = stream->codecpar->codec_id;
-    const AVCodec* codec = NULL;
     AVBufferRef* device = NULL;
     int result;
 
-    if (id == AV_CODEC_ID_VP9) {
-        codec = avcodec_find_decoder(id);
-    } else if (id == AV_CODEC_ID_AV1) {
-        codec = avcodec_find_decoder_by_name("av1"); /* FFmpeg's own, which only the hardware can run; dav1d is the processor's */
-    }
-    if (codec == NULL) {
-        return 1;
-    }
     for (int i = 0;; i++) {
         const AVCodecHWConfig* config = avcodec_get_hw_config(codec, i);
         if (config == NULL) {
             return 1;
         }
-        if (config->device_type == HBK_HW_TYPE && (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
+        if (config->device_type == hardware->type && (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
             break;
         }
     }
-    if (av_hwdevice_ctx_create(&device, HBK_HW_TYPE, NULL, NULL, 0) < 0) {
+    if (av_hwdevice_ctx_create(&device, hardware->type, NULL, NULL, 0) < 0) {
         return 1;
     }
 
@@ -386,7 +381,9 @@ static int hbk_try_hardware(hbk_vd_decoder* d)
     if (result >= 0) {
         d->codec->pkt_timebase = stream->time_base;
         d->codec->thread_count = 1; /* the hardware does the work, and frame threads are not safe with it */
+        d->codec->opaque = d;
         d->codec->get_format = hbk_get_format;
+        d->hardware_format = hardware->format;
         d->codec->hw_device_ctx = device; /* the context owns it now */
         device = NULL;
         result = avcodec_open2(d->codec, codec, NULL);
@@ -410,16 +407,28 @@ static int hbk_try_hardware(hbk_vd_decoder* d)
         return 0;
     }
     avcodec_free_context(&d->codec);
+    d->hardware_format = AV_PIX_FMT_NONE;
     result = hbk_seek_to(d, 0);
     return result < 0 ? result : 1;
 }
-#else
+
+/* Tries to open the decoder the graphics hardware runs. Returns 0 when it does, with the source back at its start;
+   1 when it does not (this build has none for the codec, no device, or the first picture would not come out of it),
+   with nothing left of the attempt; or a negative error when the source cannot be taken back to the start. */
 static int hbk_try_hardware(hbk_vd_decoder* d)
 {
-    (void)d;
-    return 1;
+    const enum AVCodecID id = d->format->streams[d->stream]->codecpar->codec_id;
+    /* For AV1, FFmpeg's own, which only the hardware can run; dav1d is the processor's. */
+    const AVCodec* codec = id == AV_CODEC_ID_AV1 ? avcodec_find_decoder_by_name("av1") : avcodec_find_decoder(id);
+    int result = 1;
+
+    if (codec != NULL) {
+        for (const hbk_hw* hardware = hbk_hardware; hardware->type != AV_HWDEVICE_TYPE_NONE && result == 1; hardware++) {
+            result = hbk_try_device(d, codec, hardware);
+        }
+    }
+    return result;
 }
-#endif
 
 /* On failure the decoder holds whatever got made, for hbk_vd_close. */
 static int hbk_open_input(hbk_vd_decoder* d, int32_t max_width, int32_t max_height, int32_t flags)
@@ -497,6 +506,7 @@ static int hbk_new(hbk_vd_decoder** out)
     if (d == NULL) {
         return AVERROR(ENOMEM);
     }
+    d->hardware_format = AV_PIX_FMT_NONE; /* 0 is a format of its own */
     d->packet = av_packet_alloc();
     d->frame = av_frame_alloc();
     d->held = av_frame_alloc();
@@ -712,7 +722,7 @@ static int hbk_decode(hbk_vd_decoder* d)
 
     for (;;) {
         result = hbk_receive(d);
-        if (result >= 0 && d->frame->format == HBK_HW_FORMAT) {
+        if (result >= 0 && d->frame->format == d->hardware_format) {
             result = hbk_download(d);
             if (result < 0) {
                 av_frame_unref(d->frame);
@@ -897,6 +907,11 @@ static int hbk_seek_to(hbk_vd_decoder* decoder, int64_t time)
     }
     if (decoder->codec != NULL) {
         avcodec_flush_buffers(decoder->codec);
+        /* FFmpeg's HEVC decoder keeps, through a flush, pictures it had made ready when told the end: they would come
+           out first, from the wrong place. A decoder that was emptied has none to give. */
+        while (avcodec_receive_frame(decoder->codec, decoder->frame) >= 0) {
+            av_frame_unref(decoder->frame);
+        }
     }
     if (decoder->system != NULL) {
         hbk_system_flush(decoder->system);

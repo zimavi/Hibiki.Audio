@@ -85,11 +85,12 @@ HBK_VD_API int32_t hbk_vd_decoder_for(const char* codec);
    Pictures come out at the video's own size, or, when max_width and max_height are above 0, reduced (never enlarged),
    keeping the shape, to fit inside that box.
    flags is 0 or the constants above. HBK_VD_HARDWARE asks for decoding by the graphics hardware (Direct3D 11 on Windows, VideoToolbox on macOS) where this build,
-   the codec (VP9 and AV1) and the machine allow it; anything else, and any failure of it, is decoded by the processor, and
+   the codec (VP9 and AV1) and the machine allow it. With a user's FFmpeg it is H.264 and HEVC, through Direct3D 11 on
+   Windows and VAAPI or else NVDEC on Linux, where that FFmpeg was built with them; anything else, and any failure of it, is decoded by the processor, and
    hbk_vd_info.hardware says which. It needs a source that can seek: a stream that cannot is decoded by the processor.
    Hardware pictures are copied back to ordinary memory before they are converted.
    HBK_VD_SYSTEM_CODECS also shows H.264 and HEVC, where the system has a decoder for them; it runs on the processor, and
-   HBK_VD_HARDWARE does not apply to it. A video the decoder refuses is HBK_VD_NO_DECODER, found by decoding its first
+   HBK_VD_HARDWARE does not apply to it (on Linux it is a user's FFmpeg, above). A video the decoder refuses is HBK_VD_NO_DECODER, found by decoding its first
    picture; in a stream that cannot seek it is found only on reading.
    cancel may be NULL. Another thread stops the open by setting it to non-zero: it takes effect at the next read, and the
    open then fails or, if it was all but done, may still succeed. Not looked at after the call returns. */
